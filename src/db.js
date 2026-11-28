@@ -1,103 +1,62 @@
-// All reads and writes to the Supabase database.
-import { createClient } from "@supabase/supabase-js";
+// Offline storage: everything is kept on this device (browser storage).
+// Reports travel between people as exported Word files, which carry the
+// report's figures inside them so another copy of the app can import them.
+const STORE = "dispatch-report-app-offline-v1";
 
-const url = import.meta.env.VITE_SUPABASE_URL;
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
-if (!url || !key) {
-  document.body.innerHTML =
-    '<p style="font:16px system-ui;padding:24px">This app is missing its database settings (VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY). Add them in your hosting settings and deploy again.</p>';
-  throw new Error("Missing Supabase settings");
+function read() {
+  try { return JSON.parse(localStorage.getItem(STORE) || "null") || {}; } catch (e) { return {}; }
 }
-export const sb = createClient(url, key);
-
-const check = ({ data, error }) => {
-  if (error) throw new Error(error.message);
-  return data;
-};
-
-// A daily report row becomes the record shape the report views use
-const toRecord = (row) => ({
-  ...row.data,
-  date: row.report_date,
-  status: row.status,
-  dispatcher: row.dispatcher_name || row.data.dispatcher || "Dispatcher",
-});
+function write(db) {
+  try { localStorage.setItem(STORE, JSON.stringify(db)); }
+  catch (e) { throw new Error("This device's storage is full or blocked. Export a backup, then clear old reports."); }
+}
+function update(fn) { const db = read(); fn(db); write(db); }
 
 export const api = {
   async me() {
-    const { data: { session } } = await sb.auth.getSession();
-    if (!session) return null;
-    const p = check(await sb.from("profiles").select("id,email,full_name,role").eq("id", session.user.id).maybeSingle());
-    return p || { id: session.user.id, email: session.user.email, full_name: session.user.email, role: "dispatcher" };
+    const db = read();
+    return { id: "local", full_name: db.myName || "", email: "", role: "admin" };
   },
-  async signIn(email, password) {
-    const { error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) throw new Error(error.message);
-  },
-  async signOut() {
-    await sb.auth.signOut();
-  },
+  async setMyName(name) { update((db) => { db.myName = name; }); },
   async loadAll() {
-    const [reports, notes, periods, settings, licence] = await Promise.all([
-      sb.from("daily_reports").select("report_date,status,dispatcher_name,data").order("report_date"),
-      sb.from("notes").select("key,html"),
-      sb.from("period_status").select("key,status"),
-      sb.from("app_settings").select("data").eq("id", 1).maybeSingle(),
-      sb.from("licence_register").select("data").eq("id", 1).maybeSingle(),
-    ]);
-    const weekStatus = {}, monthStatus = {};
-    for (const r of check(periods)) (r.key.includes("-W") ? weekStatus : monthStatus)[r.key] = r.status;
+    const db = read();
+    const p = db.periods || {}, weekStatus = {}, monthStatus = {};
+    for (const k in p) (k.includes("-W") ? weekStatus : monthStatus)[k] = p[k];
     return {
-      records: check(reports).map(toRecord),
-      notes: Object.fromEntries(check(notes).map((n) => [n.key, n.html])),
-      weekStatus,
-      monthStatus,
-      settings: check(settings)?.data || null,
-      licence: check(licence)?.data || null,
+      records: Object.values(db.reports || {}).sort((a, b) => (a.date < b.date ? -1 : 1)),
+      notes: db.notes || {},
+      weekStatus, monthStatus,
+      settings: db.settings || null,
+      licence: db.licence || null,
     };
   },
   async submitReport(record, me, status) {
-    const { date, status: _s, ...data } = record;
-    const row = check(
-      await sb.from("daily_reports").upsert({
-        report_date: date,
-        status,
-        submitted_by: me.id,
-        dispatcher_name: me.full_name || me.email,
-        data,
-        updated_at: new Date().toISOString(),
-      }).select("report_date,status,dispatcher_name,data").single()
-    );
-    return toRecord(row);
+    const saved = { ...record, status, dispatcher: record.dispatcher || me.full_name || "Dispatcher" };
+    update((db) => { db.reports = db.reports || {}; db.reports[saved.date] = saved; });
+    return saved;
   },
-  async approveDay(date) {
-    const { data: { user } } = await sb.auth.getUser();
-    const rows = check(await sb.from("daily_reports")
-      .update({ status: "approved", approved_by: user.id, approved_at: new Date().toISOString() })
-      .eq("report_date", date).select("report_date"));
-    if (!rows.length) throw new Error("Only the Head of Dispatch or an admin can approve reports.");
+  async importReports(list) {
+    let added = 0, replaced = 0;
+    update((db) => {
+      db.reports = db.reports || {};
+      for (const r of list) {
+        if (db.reports[r.date]) replaced++; else added++;
+        db.reports[r.date] = { ...r, status: r.status === "approved" ? "approved" : "submitted" };
+      }
+    });
+    return { added, replaced };
   },
-  async setPeriodStatus(key, status) {
-    const { data: { user } } = await sb.auth.getUser();
-    check(await sb.from("period_status").upsert({ key, status, updated_by: user.id, updated_at: new Date().toISOString() }));
+  async deleteReport(date) { update((db) => { delete (db.reports || {})[date]; }); },
+  async approveDay(date) { update((db) => { if (db.reports && db.reports[date]) db.reports[date].status = "approved"; }); },
+  async setPeriodStatus(key, status) { update((db) => { db.periods = db.periods || {}; db.periods[key] = status; }); },
+  async saveNote(key, html) { update((db) => { db.notes = db.notes || {}; db.notes[key] = html; }); },
+  async saveLicence(data) { update((db) => { db.licence = data; }); },
+  async saveSettings(data) { update((db) => { db.settings = data; }); },
+  backup() { return JSON.stringify({ app: "dispatch-report-app", version: 1, saved: new Date().toISOString(), data: read() }, null, 1); },
+  restore(text) {
+    const j = JSON.parse(text);
+    if (!j || j.app !== "dispatch-report-app" || !j.data) throw new Error("This is not a Dispatch Reports backup file.");
+    write(j.data);
   },
-  async saveNote(key, html) {
-    const { data: { user } } = await sb.auth.getUser();
-    check(await sb.from("notes").upsert({ key, html, updated_by: user.id, updated_at: new Date().toISOString() }));
-  },
-  async saveLicence(data) {
-    const { data: { user } } = await sb.auth.getUser();
-    check(await sb.from("licence_register").upsert({ id: 1, data, updated_by: user.id, updated_at: new Date().toISOString() }));
-  },
-  async saveSettings(data) {
-    const rows = check(await sb.from("app_settings").update({ data }).eq("id", 1).select("id"));
-    if (!rows.length) throw new Error("Only an admin can change settings.");
-  },
-  async people() {
-    return check(await sb.from("profiles").select("id,email,full_name,role").order("full_name"));
-  },
-  async setRole(id, role) {
-    const rows = check(await sb.from("profiles").update({ role }).eq("id", id).select("id"));
-    if (!rows.length) throw new Error("Only an admin can change roles.");
-  },
+  clearAll() { try { localStorage.removeItem(STORE); } catch (e) {} },
 };

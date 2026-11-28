@@ -13,21 +13,21 @@
 <div class="shell">
   <nav class="side" aria-label="Main">
     <div class="brand"><div class="mark">DR</div><div><b>Dispatch Reports</b><small id="coName"></small></div></div>
-    <a href="#overview" data-r="overview" data-role="head">Overview</a>
-    <div class="sep" data-role="all">Reports</div>
-    <a href="#daily" data-r="daily" data-role="all">Daily report</a>
-    <a href="#weekly" data-r="weekly" data-role="head">Weekly review</a>
-    <a href="#monthly" data-r="monthly" data-role="head">Monthly report</a>
-    <div class="sep" data-role="all">Dispatchers</div>
-    <a href="#entry" data-r="entry" data-role="all">New daily entry</a>
-    <a href="#people" data-r="people" data-role="admin">People</a>
-    <div class="foot"><span id="who"></span><button class="btn sm" data-act="signout" style="margin-top:8px">Sign out</button></div>
+    <a href="#overview" data-r="overview">Overview</a>
+    <div class="sep">Reports</div>
+    <a href="#daily" data-r="daily">Daily report</a>
+    <a href="#weekly" data-r="weekly">Weekly review</a>
+    <a href="#monthly" data-r="monthly">Monthly report</a>
+    <div class="sep">Dispatchers</div>
+    <a href="#entry" data-r="entry">New daily entry</a>
+    <a href="#import" data-r="import">Import reports</a>
+    <div class="foot">Works offline. Reports stay on this device until you export them.</div>
   </nav>
   <main><div class="wrap" id="view"></div></main>
 </div>
 <div class="toast" id="toast" hidden></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/html-docx-js@0.3.1/dist/html-docx.js"></script>
+<script src="/vendor/xlsx.full.min.js"></script>
+<script src="/vendor/html-docx.js"></script>
 <script type="module" src="/src/app.js"></script>
 </body>
 </html>

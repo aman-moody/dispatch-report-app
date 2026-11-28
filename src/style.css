@@ -166,10 +166,7 @@ ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 html,body{margin:0}
 body{font-size:14px}
-body.signed-out nav.side{display:none}
-body.signed-out .shell{grid-template-columns:minmax(0,1fr)}
-.login{max-width:380px;margin:10vh auto 0;display:flex;flex-direction:column;gap:12px}
-.login h1{font-family:var(--f-display);font-size:22px;margin:0}
-.login input{width:100%}
 nav.side .foot{display:flex;flex-direction:column;align-items:flex-start}
 @media (max-width:860px){nav.side .foot{display:flex;flex-direction:row;align-items:center;gap:8px;padding:0 6px;margin-left:auto;flex:none}nav.side .foot #who{display:none}nav.side .foot .btn{margin-top:0!important}}
+.drop{display:block;border:2px dashed var(--line);border-radius:10px;padding:28px 16px;text-align:center;cursor:pointer;margin-top:12px}
+.drop.over{border-color:var(--brand);background:var(--brand-soft)}

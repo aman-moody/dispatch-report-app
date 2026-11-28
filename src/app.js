@@ -1,4 +1,5 @@
 import {api} from "./db.js";
+import SAMPLE from "./sample-reports.json";
 /* ---------- Settings & reference data ---------- */
 /* ---------- Uploads: spreadsheet exports analysed in the browser ---------- */
 let UPSRC={};
@@ -160,21 +161,14 @@ function monthWeeks(m){
 
 /* ---------- State & routing ---------- */
 const st={date:null,week:null,month:null,ov:"week"};
-const ROUTES_V=["overview","daily","weekly","monthly","entry","people"];
+const ROUTES_V=["overview","daily","weekly","monthly","entry","import"];
 function route(){
-  document.body.classList.toggle("signed-out",!ME);
-  if(!ME){$("#view").innerHTML=vLogin();return}
-  const h=location.hash.slice(1);let v=ROUTES_V.includes(h)?h:(isHead()?"overview":"entry");
-  if(!isHead()&&["overview","weekly","monthly"].includes(v))v="entry";
-  if(v==="people"&&!isAdmin())v=isHead()?"overview":"entry";
-  document.querySelectorAll("nav.side [data-role]").forEach(a=>a.hidden=!(a.dataset.role==="all"||(a.dataset.role==="head"&&isHead())||(a.dataset.role==="admin"&&isAdmin())));
+  const h=location.hash.slice(1);let v=ROUTES_V.includes(h)?h:(RECORDS.length?"overview":"entry");
   document.querySelectorAll("nav.side a").forEach(a=>a.classList.toggle("on",a.dataset.r===v));
-  $("#who").textContent=(ME.full_name||ME.email)+" · "+({dispatcher:"Dispatcher",head:"Head of Dispatch",admin:"Admin"})[ME.role];
   if(!RECORDS.length&&["overview","daily","weekly","monthly"].includes(v)){$("#view").innerHTML=vEmpty();window.scrollTo(0,0);return}
   pickDefaults();
-  $("#view").innerHTML=({overview:vOverview,daily:vDaily,weekly:vWeekly,monthly:vMonthly,entry:vEntry,people:vPeople})[v]();
+  $("#view").innerHTML=({overview:vOverview,daily:vDaily,weekly:vWeekly,monthly:vMonthly,entry:vEntry,import:vImport})[v]();
   if(v==="entry")initEntry();
-  if(v==="people")initPeople();
   window.scrollTo(0,0);
 }
 function pickDefaults(){const r=sorted();if(!r.length)return;const last=r[r.length-1].date;
@@ -182,7 +176,8 @@ function pickDefaults(){const r=sorted();if(!r.length)return;const last=r[r.leng
   if(!st.week||!weekKeys().includes(st.week))st.week=weekKey(last);
   if(!st.month||!monthKeys().includes(st.month))st.month=last.slice(0,7)}
 function monthKeys(){return [...new Set(sorted().map(r=>r.date.slice(0,7)))]}
-function vEmpty(){return `<div class="bar"><h1>No reports yet</h1></div><div class="card"><p>Reports appear here once a dispatcher submits the first daily report.</p><p style="margin-top:10px"><button class="btn pri" onclick="location.hash='entry'">New daily entry</button></p></div>`}
+function vEmpty(){return `<div class="bar"><h1>No reports on this device yet</h1></div><div class="card"><p>Fill in a daily report, or import the Word reports your dispatchers send you. Everything stays on this device and works without internet.</p>
+  <div class="bar" style="margin-top:14px"><button class="btn pri" onclick="location.hash='entry'">New daily entry</button><button class="btn" onclick="location.hash='import'">Import reports</button><button class="btn" data-act="sample">Try it with sample reports</button></div></div>`}
 window.addEventListener("hashchange",route);
 const noteTimers={};document.addEventListener("input",e=>{const el=e.target.closest(".ed");if(!el)return;const k=el.dataset.note;NOTES[k]=el.innerHTML;clearTimeout(noteTimers[k]);noteTimers[k]=setTimeout(()=>api.saveNote(k,NOTES[k]).catch(err=>toast("Could not save your text: "+err.message)),800)});
 document.addEventListener("change",e=>{const t=e.target;
@@ -197,7 +192,11 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(
   if(a==="open-day"){st.date=v;location.hash="daily";if(location.hash==="#daily")route()}
   if(a==="approve-day"){b.disabled=true;api.approveDay(v).then(()=>{RECORDS.find(r=>r.date===v).status="approved";toast("Daily report for "+dmy(v)+" approved");route()}).catch(err=>{b.disabled=false;toast("Could not approve: "+err.message)})}
   if(a==="approve-week"||a==="approve-month"){b.disabled=true;api.setPeriodStatus(v,"approved").then(()=>{(a==="approve-week"?WEEK_STATUS:MONTH_STATUS)[v]="approved";toast((a==="approve-week"?"Weekly review":"Monthly report")+" approved");route()}).catch(err=>{b.disabled=false;toast("Could not approve: "+err.message)})}
-  if(a==="signout"){api.signOut().then(()=>location.reload())}
+  if(a==="sample"){api.importReports(SAMPLE.map(r=>({...r.data,date:r.report_date,status:r.status,dispatcher:r.dispatcher_name}))).then(()=>reload("Loaded 8 sample reports from October 2026"))}
+  if(a==="share")shareWord();
+  if(a==="backup")saveBackup();
+  if(a==="clear"){if(b.dataset.armed){api.clearAll();location.hash="entry";location.reload()}else{b.dataset.armed="1";b.textContent="Tap again to delete every report on this device";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete all data on this device"},5000)}}
+  if(a==="del-day"){if(b.dataset.armed){api.deleteReport(v).then(()=>reload("Report for "+dmy(v)+" deleted"))}else{b.dataset.armed="1";b.textContent="Tap again to delete";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete"},4000)}}
   if(a==="ov"){st.ov=v;route()}
   if(a==="open-week"){st.week=v;location.hash="weekly"}
   if(a==="open-month"){st.month=v;location.hash="monthly"}
@@ -276,7 +275,7 @@ function vOverview(){
   const cm=last.date.slice(0,7),missing=[];for(let d=1;d<=+last.date.slice(8);d++){const s=cm+"-"+String(d).padStart(2,"0");if(!recs.find(r=>r.date===s))missing.push(s)}
   const rows=recs.slice().reverse().map(r=>{const y=derive(r);return `<tr><td>${dmy(r.date)}<div class="note">${dayName(r.date)}</div></td><td>${esc(r.dispatcher)}</td><td class="n">${fmt(y.m)}/${fmt(y.plan)}</td><td class="n">${fmt(r.rid)}</td><td>${statusPill(r.status)}</td><td style="text-align:right;white-space:nowrap">${r.status==="submitted"&&isHead()?`<button class="btn sm pri" data-act="approve-day" data-v="${r.date}">Approve</button> `:""}<button class="btn sm" data-act="open-day" data-v="${r.date}">Open</button></td></tr>`}).join("");
   const wk=weekKeys().map(k=>{const t=weekAgg(k),[a,b]=weekRange(k),need=+b.slice(-2)-+a.slice(-2)+1;return `<tr><td>${weekLabel(k)}</td><td class="n">${t.days.length}/${need}</td><td>${statusPill(WEEK_STATUS[k]||"draft")}</td><td style="text-align:right"><button class="btn sm" data-act="open-week" data-v="${k}">Open</button></td></tr>`}).join("");
-  return `<div class="bar"><h1>Overview</h1><button class="btn pri" onclick="location.hash='entry'">New daily entry</button></div>
+  return `<div class="bar"><h1>Overview</h1><button class="btn" onclick="location.hash='import'">Import reports</button><button class="btn pri" onclick="location.hash='entry'">New daily entry</button></div>
   ${kpiPanel(recs)}
   <div class="grid2">
     <div class="card"><h2>Daily reports from dispatchers${pending?` <span class="pill submitted" style="margin-left:6px">${pending} to approve</span>`:""}</h2><div class="tw"><table class="list"><thead><tr><th>Date</th><th>Submitted by</th><th class="n">Dispatched</th><th class="n">Ridership</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -292,7 +291,7 @@ function vOverview(){
         <label for="setHead">Report signed by<input id="setHead" type="text" value="${esc(S.head)}" ${isAdmin()?"":"disabled"}></label>
         <label for="setHeadTitle">Title<input id="setHeadTitle" type="text" value="${esc(S.headTitle)}" ${isAdmin()?"":"disabled"}></label>
         <p class="note" style="margin-top:10px">Routes: ${ROUTES.map(r=>r.code+" "+r.name).join(", ")}.</p>
-        ${isAdmin()?"":'<p class="note" style="margin-top:6px">Only an admin can change these.</p>'}</div>
+        </div>
     </div>
   </div>`;
 }
@@ -304,7 +303,7 @@ function vDaily(){
   const drow=(lab,a,b,cls="")=>`<tr class="${cls}"><td colspan="3">${lab}</td><td class="n">${fmt(a)}</td><td class="n">${fmt(b)}</td><td class="n">${fmt(a+b)}</td></tr>`;
   const autoConc=`The operational performance for ${longDate(r.date)} shows ${pct(x.dispatchPct,0)} bus dispatch efficiency (${x.m} out of ${x.plan} planned route dispatches across the Mbagala corridors) and an operational fleet reliability of ${pct(x.fa)} (${r.avail} out of ${S.fleet} buses active). The fleet covered ${fmt(r.km)} kilometres while transporting ${fmt(r.rid)} passengers, at ${fmt(x.lf)} passengers per bus and an average daily coverage of ${fmt(x.kmBus)} km per bus.`;
   return `<div class="bar"><h1>Daily report</h1><select id="selDate" aria-label="Report date">${opts}</select>${statusPill(r.status)}
-    ${r.status==="submitted"&&isHead()?`<button class="btn pri" data-act="approve-day" data-v="${r.date}">Approve</button>`:""}<button class="btn" data-act="export">Export to Word</button></div>
+    ${r.status==="submitted"&&isHead()?`<button class="btn pri" data-act="approve-day" data-v="${r.date}">Approve</button>`:""}<button class="btn" data-act="export">Export to Word</button>${canShareFiles()?'<button class="btn pri" data-act="share">Share</button>':""}<button class="btn sm" data-act="del-day" data-v="${r.date}">Delete</button></div>
   <article class="sheet">
     ${letterhead("daily",`Submitted by ${esc(r.dispatcher)}<br>${dayName(r.date)}, ${dmy(r.date)}`)}
     <h2 class="title">Operational Performance Overview</h2>
@@ -492,7 +491,7 @@ function vEntry(){
     <div class="fsec">
       <div class="card"><h2>Day and dispatcher</h2><div class="fgrid">
         <label for="f-date">Report date<input id="f-date" type="date" value="${nd}"></label>
-        <label for="f-disp">Submitted by<input id="f-disp" type="text" value="${esc(ME.full_name||ME.email)}" readonly></label></div></div>
+        <label for="f-disp">Your name<input id="f-disp" type="text" value="${esc(ME.full_name)}" placeholder="Name shown on the report" autocomplete="name"></label></div></div>
       <div class="card"><h2>Ridership, distance and fuel</h2>
         <p class="note" style="margin:-4px 0 12px">Type a total, or switch to <b>Upload file</b> and attach the day's export (Excel or CSV). The app adds it up and breaks it down for the report.</p>
         <div class="ups">${up("rid","Ridership",base.rid)}${up("km","Kilometres",base.km)}${up("cng","CNG consumed (kg)","")}</div></div>
@@ -523,8 +522,8 @@ function vEntry(){
       <div class="card"><h2>Plan for the following day</h2><textarea id="f-plan" rows="4" aria-label="Plan, one item per line">${esc(base.plan.join("\n"))}</textarea></div>
     </div>
     <aside class="card calc" aria-live="polite"><h2>Calculated for you</h2><div id="calc"></div>
-      <button class="btn pri" type="submit" style="margin-top:14px">Submit daily report</button>
-      <p class="note" style="margin-top:8px">Goes to the Head of Dispatch for approval, then feeds the weekly and monthly reports.</p></aside>
+      <button class="btn pri" type="submit" style="margin-top:14px">Save daily report</button>
+      <p class="note" style="margin-top:8px">Saves on this device. Then export it to Word and send it to the Head of Dispatch.</p></aside>
   </form>`;
 }
 function initEntry(){
@@ -557,13 +556,14 @@ function initEntry(){
     if(r.offences.some(o=>o.missingDesc)){toast("Add a description wherever Other is chosen before submitting.");const d=[...document.querySelectorAll(".offdesc,.actdesc")].find(i=>!i.hidden&&!i.value.trim());d&&d.focus();return}
     if(!r.rid||!r.km||!r.routes.some(t=>t.m)){toast("Enter ridership, kilometres and the morning dispatch before submitting.");return}
     const ex=RECORDS.find(o=>o.date===r.date);
-    if(ex&&ex.status==="approved"&&!isHead()){toast("The report for "+dmy(r.date)+" is already approved. Ask the Head of Dispatch to change it.");return}
+    const nm=$("#f-disp").value.trim();if(!nm){toast("Enter your name so it appears on the report.");$("#f-disp").focus();return}
+    ME.full_name=nm;r.dispatcher=nm;api.setMyName(nm);
     r.offences.forEach(o=>delete o.missingDesc);
-    const btn=f.querySelector("button[type=submit]");btn.disabled=true;btn.textContent="Submitting…";
+    const btn=f.querySelector("button[type=submit]");btn.disabled=true;btn.textContent="Saving…";
     api.submitReport(r,ME,ex&&ex.status==="approved"?"approved":"submitted").then(saved=>{
       const i=RECORDS.findIndex(o=>o.date===saved.date);if(i>=0)RECORDS[i]=saved;else RECORDS.push(saved);
-      st.date=saved.date;st.week=weekKey(saved.date);toast("Daily report for "+dmy(saved.date)+" submitted");location.hash="daily"})
-    .catch(err=>{btn.disabled=false;btn.textContent="Submit daily report";toast("Could not submit: "+err.message)})});
+      st.date=saved.date;st.week=weekKey(saved.date);toast("Saved. Use Export to Word or Share to send it.");location.hash="daily"})
+    .catch(err=>{btn.disabled=false;btn.textContent="Save daily report";toast("Could not save: "+err.message)})});
   calc();
 }
 function read(){
@@ -586,7 +586,7 @@ function calc(){
 }
 
 /* ---------- Word export ---------- */
-function exportWord(){
+function buildWord(){
   const sheet=document.querySelector(".sheet");if(!sheet){toast("Open a daily, weekly or monthly report to export it.");return}
   const c=sheet.cloneNode(true);
   c.querySelectorAll(".chart,.tw:has(.chart),.stack,.edhint,.guess,.legend").forEach(n=>n.remove());
@@ -595,15 +595,17 @@ function exportWord(){
   const view=location.hash.slice(1);
   const name=view==="daily"?"Daily Report "+dmy(st.date).replace(/\//g,"-"):view==="weekly"?"Weekly Dispatch Review "+weekRange(st.week).map(x=>dmy(x).replace(/\//g,"-")).join(" to "):"Monthly Report "+monthLabel(st.month);
   const css=`body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#000}h2{font-size:15pt;text-align:center;text-transform:uppercase}h3{font-size:12pt;text-transform:uppercase;margin:14pt 0 6pt}h4{font-size:11pt;text-transform:uppercase;color:#0e5a4b;margin:10pt 0 4pt}table{border-collapse:collapse;width:100%;margin:4pt 0}th,td{border:1px solid #777;padding:3pt 5pt;font-size:10pt;vertical-align:top}th{background:#dcebe6;text-transform:uppercase;font-size:9pt}td.n,th.n{text-align:right}tr.tot td{font-weight:bold;background:#eef2f1}.lh{border-bottom:2pt solid #0e5a4b;padding-bottom:6pt}.co{font-size:14pt;font-weight:bold;color:#0e5a4b;text-transform:uppercase}.co small{display:block;font-size:9pt;color:#555;text-transform:none;font-weight:normal}.meta{font-size:9pt;color:#555}.facts span{margin-right:14pt}.note,.srcnote{font-size:9pt;color:#555}.sign b{text-transform:uppercase}`;
-  const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${esc(name)}</title><style>${css}</style></head><body>${c.innerHTML}</body></html>`;
-  let blob,file;
-  try{blob=window.htmlDocx.asBlob(`<!DOCTYPE html>${html}`,{orientation:"portrait",margins:{top:1000,bottom:1000,left:1100,right:1100}});file=name+".docx"}
-  catch(e){blob=new Blob(["\ufeff",html],{type:"application/msword"});file=name+".doc"}
-  const local=()=>{const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=file;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);toast("Downloading "+file)};
-  if(DL&&file.endsWith(".docx")){DL.save({filename:file,data:blob}).then(()=>toast("Saved "+file)).catch(e=>toast(e&&e.code==="declined"?"Export cancelled.":"This view can't save files. Open the app file in your browser to export."));return}
-  local();
+  const rec=view==="daily"?RECORDS.find(o=>o.date===st.date):null;
+  const embed=rec?`<!--DRA-DATA:${btoa(unescape(encodeURIComponent(JSON.stringify({app:"dispatch-report-app",v:1,report:rec,notes:{["d-"+rec.date+"-conclusion"]:NOTES["d-"+rec.date+"-conclusion"]}}))))}:DRA-DATA-->`:"";
+  const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${esc(name)}</title><style>${css}</style></head><body>${c.innerHTML}${embed}</body></html>`;
+  return {blob:window.htmlDocx.asBlob(`<!DOCTYPE html>${html}`,{orientation:"portrait",margins:{top:1000,bottom:1000,left:1100,right:1100}}),file:name+".docx"};
 }
-let DL=null;if(window.claude&&window.claude.use){window.claude.use("downloads").then(d=>{DL=d}).catch(()=>{})}
+function exportWord(){const w=buildWord();if(!w)return;downloadBlob(w.blob,w.file);toast("Saved "+w.file+" to your downloads")}
+function downloadBlob(blob,file){const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=file;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000)}
+function canShareFiles(){try{return !!(navigator.canShare&&navigator.canShare({files:[new File(["x"],"x.docx",{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"})]}))}catch(e){return false}}
+function shareWord(){const w=buildWord();if(!w)return;const f=new File([w.blob],w.file,{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
+  navigator.share({files:[f],title:w.file}).catch(e=>{if(e&&e.name!=="AbortError"){downloadBlob(w.blob,w.file);toast("Sharing isn't available here, so the file was saved to your downloads instead.")}})}
+function saveBackup(){downloadBlob(new Blob([api.backup()],{type:"application/json"}),"Dispatch Reports backup "+todayStr()+".json");toast("Backup saved to your downloads")}
 
 
 /* ---------- Sign-in, people and start-up ---------- */
@@ -621,29 +623,53 @@ function entryBase(){
   blank.women=last.women;blank.men=last.men;
   return blank;
 }
-function vLogin(){return `<div class="login card"><h1>Dispatch Reports</h1><p class="note">Sign in with the email and password your admin gave you.</p>
-  <form id="loginForm" class="fsec" novalidate><label class="fl" for="li-email">Email<input id="li-email" type="email" autocomplete="username" required></label>
-  <label class="fl" for="li-pass">Password<input id="li-pass" type="password" autocomplete="current-password" required></label>
-  <button class="btn pri" type="submit">Sign in</button><p class="uperr" id="li-err" hidden></p></form>
-  <p class="note">Forgot your password? Ask your admin to reset it.</p></div>`}
-document.addEventListener("submit",e=>{if(e.target.id!=="loginForm")return;e.preventDefault();
-  const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Signing in…";
-  api.signIn($("#li-email").value.trim(),$("#li-pass").value).then(()=>boot()).catch(err=>{btn.disabled=false;btn.textContent="Sign in";const el=$("#li-err");el.hidden=false;el.textContent=/invalid/i.test(err.message)?"That email and password don't match. Check them and try again.":err.message})});
-let PEOPLE=[];
-function vPeople(){return `<div class="bar"><h1>People</h1></div>
-  <div class="card"><h2>Who can use the app</h2><p class="note" style="margin-bottom:10px">Add people in Supabase under Authentication → Users → Add user. They appear here as dispatchers; change their role below.</p>
-  <div class="tw"><table class="list"><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody id="peopleRows"><tr><td colspan="3" class="note">Loading…</td></tr></tbody></table></div></div>`}
-function initPeople(){api.people().then(ps=>{PEOPLE=ps;$("#peopleRows").innerHTML=ps.map(p=>`<tr><td>${esc(p.full_name)}</td><td>${esc(p.email)}</td><td><select data-person="${p.id}" aria-label="Role for ${esc(p.full_name)}" ${p.id===ME.id?"disabled":""}>${[["dispatcher","Dispatcher"],["head","Head of Dispatch"],["admin","Admin"]].map(([v,l])=>`<option value="${v}" ${p.role===v?"selected":""}>${l}</option>`).join("")}</select></td></tr>`).join("")}).catch(err=>{$("#peopleRows").innerHTML=`<tr><td colspan="3" class="uperr">Could not load people: ${esc(err.message)}</td></tr>`})}
-document.addEventListener("change",e=>{const id=e.target.dataset&&e.target.dataset.person;if(!id)return;api.setRole(id,e.target.value).then(()=>toast("Role updated")).catch(err=>toast("Could not change the role: "+err.message))});
 async function boot(){
   $("#view").innerHTML='<p class="note">Loading…</p>';
   try{
     ME=await api.me();
-    if(ME){const all=await api.loadAll();RECORDS=all.records;Object.assign(NOTES,all.notes);Object.assign(WEEK_STATUS,all.weekStatus);Object.assign(MONTH_STATUS,all.monthStatus);
+    {const all=await api.loadAll();RECORDS=all.records;Object.assign(NOTES,all.notes);Object.assign(WEEK_STATUS,all.weekStatus);Object.assign(MONTH_STATUS,all.monthStatus);
       if(all.licence)LIC=all.licence;if(all.settings){const {routes,...rest}=all.settings;Object.assign(S,rest);if(routes&&routes.length)ROUTES=routes}}
-  }catch(err){$("#view").innerHTML=`<div class="card"><h2>Could not reach the database</h2><p>${esc(err.message)}</p><p class="note">Check your internet connection and reload the page.</p></div>`;return}
+  }catch(err){$("#view").innerHTML=`<div class="card"><h2>Could not open the saved reports</h2><p>${esc(err.message)}</p></div>`;return}
   $("#coName").textContent=S.company;
   route();
 }
+
+/* ---------- Import reports, backup ---------- */
+function reload(msg){api.loadAll().then(all=>{RECORDS=all.records;for(const k in NOTES)delete NOTES[k];Object.assign(NOTES,all.notes);if(msg)toast(msg);route()})}
+function vImport(){return `<div class="bar"><h1>Import reports</h1></div>
+  <div class="card"><h2>Add reports from your dispatchers</h2>
+    <p>Choose the Word files (.docx) exported from this app. You can pick many at once. Each one adds that day's report to this device.</p>
+    <label class="drop" id="dropZone" for="impFiles"><b>Choose files</b> or drop them here<input id="impFiles" type="file" multiple accept=".docx,.json" hidden></label>
+    <div id="impResult" class="upres" style="margin-top:12px"></div>
+    <p class="note" style="margin-top:10px">Only Word files exported from this app can be imported. If someone opens the file in Word and saves it again, ask them to export it again instead.</p></div>
+  <div class="card"><h2>Data on this device</h2>
+    <p class="note" style="margin-bottom:12px">${RECORDS.length} daily report${RECORDS.length===1?"":"s"} are saved in this browser. Save a backup now and then, especially before clearing the browser or changing phones.</p>
+    <div class="bar"><button class="btn" data-act="backup">Save a backup</button><label class="btn" for="restoreFile">Restore a backup<input id="restoreFile" type="file" accept=".json" hidden></label><button class="btn" data-act="clear">Delete all data on this device</button></div></div>`}
+function readDocxReport(buf){
+  const z=XLSX.CFB.read(new Uint8Array(buf),{type:"array"});
+  const i=z.FullPaths.findIndex(p=>/afchunk\.mht$/i.test(p));if(i<0)return null;
+  let t=new TextDecoder().decode(z.FileIndex[i].content).replace(/=\r?\n/g,"").replace(/=3D/g,"=");
+  const m=t.match(/DRA-DATA:([A-Za-z0-9+\/=]+):DRA-DATA/);if(!m)return null;
+  const j=JSON.parse(decodeURIComponent(escape(atob(m[1]))));return j&&j.app==="dispatch-report-app"?j:null}
+async function importFiles(files){
+  const out=[],bad=[],notes={};
+  for(const f of files){try{
+    if(/\.json$/i.test(f.name)){const j=JSON.parse(await f.text());if(j.app==="dispatch-report-app"&&j.data){bad.push(f.name+" is a backup. Use Restore a backup for it.")}else bad.push(f.name+" is not a report file.");continue}
+    const j=readDocxReport(await f.arrayBuffer());
+    if(!j){bad.push(f.name+" has no report data. It may be a weekly or monthly report, or it was re-saved in Word.");continue}
+    out.push(j.report);Object.assign(notes,j.notes||{});
+  }catch(e){bad.push(f.name+" could not be read.")}}
+  let res={added:0,replaced:0};
+  if(out.length){res=await api.importReports(out);for(const k in notes)if(notes[k])await api.saveNote(k,notes[k])}
+  const box=$("#impResult");
+  if(box)box.innerHTML=(out.length?`<div><b>${out.length}</b> report${out.length===1?"":"s"} imported (${res.added} new, ${res.replaced} replaced): ${out.map(r=>dmy(r.date)).join(", ")}</div>`:"")+bad.map(b=>`<p class="uperr">${esc(b)}</p>`).join("");
+  if(out.length)api.loadAll().then(all=>{RECORDS=all.records;Object.assign(NOTES,all.notes);toast(out.length+" report"+(out.length===1?"":"s")+" imported")});
+}
+document.addEventListener("change",e=>{const t=e.target;
+  if(t.id==="impFiles"&&t.files.length){importFiles([...t.files]);t.value=""}
+  if(t.id==="restoreFile"&&t.files[0]){t.files[0].text().then(x=>{api.restore(x);location.hash="overview";location.reload()}).catch(err=>toast("Could not restore: "+err.message));t.value=""}});
+document.addEventListener("dragover",e=>{if(e.target.closest&&e.target.closest("#dropZone")){e.preventDefault();e.target.closest("#dropZone").classList.add("over")}});
+document.addEventListener("dragleave",e=>{const z=e.target.closest&&e.target.closest("#dropZone");if(z)z.classList.remove("over")});
+document.addEventListener("drop",e=>{const z=e.target.closest&&e.target.closest("#dropZone");if(!z)return;e.preventDefault();z.classList.remove("over");importFiles([...e.dataTransfer.files])});
 
 boot();
