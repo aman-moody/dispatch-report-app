@@ -8,13 +8,20 @@ const UPCOLS={rid:/rid|passeng|pax|abiria|tap|ticket/i,km:/km|kilomet|distance|m
 const UPGROUP=/route|bus|plate|vehicle|reg|station|terminal/i;
 const UPLABEL={rid:"Ridership",km:"Kilometres",cng:"CNG (kg)"};
 function seg(k,mode){return `<div class="seg" role="group" aria-label="Entry method"><button type="button" data-mode="type" class="${mode==="type"?"on":""}">Type in</button><button type="button" data-mode="file" class="${mode==="file"?"on":""}">Upload file</button></div>`}
-function up(k,label,val){
+function up(k,label,val,src){
+  if(src)return upHtml(k,label,val,src);
   const cols={rid:"station, and passengers. Add a time column (or Peak and Off-peak columns) to rank stations by peak and off-peak hours",km:"bus number, and kilometres",cng:"bus number, and CNG in kg"}[k];
   return `<div class="up" data-k="${k}"><div class="uphead"><span>${label}</span>${seg(k,"type")}</div>
     <input id="f-${k}" type="number" min="0" value="${val}" ${k==="cng"?'placeholder="optional"':""} aria-label="${label}">
     <div class="upfile" hidden><div class="upbtns"><input type="file" id="u-${k}" accept=".csv,.xlsx,.xls" aria-label="${label} file"></div>
     <p class="note">Columns needed: ${cols}.</p></div><div class="upres" id="res-${k}"></div></div>`;
 }
+function upHtml(k,label,val,src){
+  return `<div class="up" data-k="${k}"><div class="uphead"><span>${label}</span>${seg(k,"file")}</div>
+    <input id="f-${k}" type="number" min="0" value="${val}" readonly aria-label="${label}">
+    <div class="upfile"><div class="upbtns"><input type="file" id="u-${k}" accept=".csv,.xlsx,.xls" aria-label="Replace ${label} file"></div>
+    <p class="note">Choose another file to replace it, or switch to Type in.</p></div>
+    <div class="upres" id="res-${k}"><div>Current file: <b>${esc(src.file)}</b> · ${fmt(val,k==="cng"?1:0)} from ${src.rows} rows</div></div></div>`}
 function num(v){if(typeof v==="number")return v;const n=parseFloat(String(v??"").replace(/,/g,""));return isFinite(n)?n:null}
 function findHeader(rows){for(let i=0;i<Math.min(rows.length,10);i++){if(rows[i]&&rows[i].filter(c=>typeof c==="string"&&c.trim()).length>=2)return i}return 0}
 const TIMECOL=/time|hour|saa|muda/i;
@@ -176,13 +183,13 @@ function monthWeeks(m){
 }
 
 /* ---------- State & routing ---------- */
-const st={date:null,week:null,month:null,ov:"day",ovDate:null,drill:null,sort:"total"};
+const st={date:null,week:null,month:null,ov:"day",edit:null,ovDate:null,drill:null,sort:"total"};
 const ROUTES_V=["overview","daily","weekly","monthly","entry","import"];
 function route(){
   const h=location.hash.slice(1);let v=ROUTES_V.includes(h)?h:(RECORDS.length?"overview":"entry");
   document.querySelectorAll("nav.side a").forEach(a=>a.classList.toggle("on",a.dataset.r===v));
   if(!RECORDS.length&&["overview","daily","weekly","monthly"].includes(v)){$("#view").innerHTML=vEmpty();window.scrollTo(0,0);return}
-  pickDefaults();
+  pickDefaults();if(v!=="entry")st.edit=null;
   $("#view").innerHTML=({overview:vOverview,daily:vDaily,weekly:vWeekly,monthly:vMonthly,entry:vEntry,import:vImport})[v]();
   if(v==="entry")initEntry();
   window.scrollTo(0,0);
@@ -195,6 +202,7 @@ function monthKeys(){return [...new Set(sorted().map(r=>r.date.slice(0,7)))]}
 function vEmpty(){return `<div class="bar"><h1>No reports on this device yet</h1></div><div class="card"><p>Fill in a daily report, or import the Word reports your dispatchers send you. Everything stays on this device and works without internet.</p>
   <div class="bar" style="margin-top:14px"><button class="btn pri" onclick="location.hash='entry'">New daily entry</button><button class="btn" onclick="location.hash='import'">Import reports</button><button class="btn" data-act="sample">Try it with sample reports</button></div></div>`}
 window.addEventListener("hashchange",route);
+document.addEventListener("click",e=>{const a=e.target.closest("nav.side a[data-r=entry]");if(a&&st.edit){st.edit=null;if(location.hash==="#entry")route()}});
 const noteTimers={};document.addEventListener("input",e=>{const el=e.target.closest(".ed");if(!el)return;const k=el.dataset.note;NOTES[k]=el.innerHTML;clearTimeout(noteTimers[k]);noteTimers[k]=setTimeout(()=>api.saveNote(k,NOTES[k]).catch(err=>toast("Could not save your text: "+err.message)),800)});
 document.addEventListener("change",e=>{const t=e.target;
   if(t.id==="selDate"){st.date=t.value;route()}
@@ -212,6 +220,8 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(
   if(a==="approve-week"||a==="approve-month"){b.disabled=true;api.setPeriodStatus(v,"approved").then(()=>{(a==="approve-week"?WEEK_STATUS:MONTH_STATUS)[v]="approved";toast((a==="approve-week"?"Weekly review":"Monthly report")+" approved");route()}).catch(err=>{b.disabled=false;toast("Could not approve: "+err.message)})}
   if(a==="sample"){api.importReports(SAMPLE.map(r=>({...r.data,date:r.report_date,status:r.status,dispatcher:r.dispatcher_name}))).then(()=>reload("Loaded 8 sample reports from October 2026"))}
   if(a==="share")shareWord();
+  if(a==="edit-day"){e.preventDefault();st.edit=v;if(location.hash==="#entry")route();else location.hash="entry"}
+  if(a==="cancel-edit"){st.edit=null;location.hash="daily"}
   if(a==="backup")saveBackup();
   if(a==="clear"){if(b.dataset.armed){api.clearAll();location.hash="entry";location.reload()}else{b.dataset.armed="1";b.textContent="Tap again to delete every report on this device";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete all data on this device"},5000)}}
   if(a==="del-day"){if(b.dataset.armed){api.deleteReport(v).then(()=>reload("Report for "+dmy(v)+" deleted"))}else{b.dataset.armed="1";b.textContent="Tap again to delete";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete"},4000)}}
@@ -382,7 +392,7 @@ function vDaily(){
   const drow=(lab,a,b,cls="")=>`<tr class="${cls}"><td colspan="3">${lab}</td><td class="n">${fmt(a)}</td><td class="n">${fmt(b)}</td><td class="n">${fmt(a+b)}</td></tr>`;
   const autoConc=`The operational performance for ${longDate(r.date)} shows ${pct(x.dispatchPct,0)} bus dispatch efficiency (${x.m} out of ${x.plan} planned route dispatches across the Mbagala corridors) and an operational fleet reliability of ${pct(x.fa)} (${r.avail} out of ${S.fleet} buses active). The fleet covered ${fmt(r.km)} kilometres while transporting ${fmt(r.rid)} passengers, at ${fmt(x.lf)} passengers per bus and an average daily coverage of ${fmt(x.kmBus)} km per bus.`;
   return `<div class="bar"><h1>Daily report</h1><select id="selDate" aria-label="Report date">${opts}</select>${statusPill(r.status)}
-    ${r.status==="submitted"&&isHead()?`<button class="btn pri" data-act="approve-day" data-v="${r.date}">Approve</button>`:""}<button class="btn" data-act="export">Export to Word</button>${canShareFiles()?'<button class="btn pri" data-act="share">Share</button>':""}<button class="btn sm" data-act="del-day" data-v="${r.date}">Delete</button></div>
+    ${r.status==="submitted"&&isHead()?`<button class="btn pri" data-act="approve-day" data-v="${r.date}">Approve</button>`:""}<button class="btn" data-act="edit-day" data-v="${r.date}">Edit</button><button class="btn" data-act="export">Export to Word</button>${canShareFiles()?'<button class="btn pri" data-act="share">Share</button>':""}<button class="btn sm" data-act="del-day" data-v="${r.date}">Delete</button></div>
   <article class="sheet">
     ${letterhead("daily",`Submitted by ${esc(r.dispatcher)}<br>${dayName(r.date)}, ${dmy(r.date)}`)}
     <h2 class="title">Operational Performance Overview</h2>
@@ -561,19 +571,20 @@ function vMonthly(){
 
 /* ---------- Dispatcher entry form ---------- */
 function vEntry(){
-  const base=entryBase();
-  const nd=todayStr();
+  const ed=st.edit&&RECORDS.find(r=>r.date===st.edit);if(!ed)st.edit=null;
+  const base=ed?JSON.parse(JSON.stringify(ed)):entryBase();
+  const nd=ed?ed.date:todayStr(),src=ed&&ed.src||{};
   const n=(id,v,lab)=>`<label for="${id}">${lab}<input id="${id}" type="number" min="0" value="${v}"></label>`;
   const pair=(k,lab)=>`<tr><td>${lab}</td><td><input id="d-${k}-0" type="number" min="0" value="${base.d[k][0]}" aria-label="${lab} morning"></td><td><input id="d-${k}-1" type="number" min="0" value="${base.d[k][1]}" aria-label="${lab} evening"></td></tr>`;
-  return `<div class="bar"><h1>New daily entry</h1><span class="note">${base.fromDate?"Planned dispatch and the plan are copied from "+dmy(base.fromDate)+". Check every figure.":""}</span></div>
+  return `<div class="bar"><h1>${ed?"Edit daily report · "+dmy(ed.date):"New daily entry"}</h1>${ed?`<button type="button" class="btn" data-act="cancel-edit">Cancel</button>`:""}<span class="note">${ed?"Change any figure or upload a new file, then save. The saved report is replaced.":base.fromDate?"Planned dispatch and the plan are copied from "+dmy(base.fromDate)+". Check every figure.":""}</span></div>
   <form class="form" id="entryForm" novalidate>
     <div class="fsec">
       <div class="card"><h2>Day and dispatcher</h2><div class="fgrid">
-        <label for="f-date">Report date<input id="f-date" type="date" value="${nd}"></label>
-        <label for="f-disp">Your name<input id="f-disp" type="text" value="${esc(ME.full_name)}" placeholder="Name shown on the report" autocomplete="name"></label></div></div>
+        <label for="f-date">Report date<input id="f-date" type="date" value="${nd}" ${ed?"readonly":""}></label>
+        <label for="f-disp">Your name<input id="f-disp" type="text" value="${esc(ed?ed.dispatcher:ME.full_name)}" placeholder="Name shown on the report" autocomplete="name"></label></div></div>
       <div class="card"><h2>Ridership, distance and fuel</h2>
         <p class="note" style="margin:-4px 0 12px">Type a total, or switch to <b>Upload file</b> and attach the day's export (Excel or CSV). The app adds it up and breaks it down for the report.</p>
-        <div class="ups">${up("rid","Ridership",base.rid)}${up("km","Kilometres",base.km)}${up("cng","CNG consumed (kg)","")}</div></div>
+        <div class="ups">${up("rid","Ridership",base.rid,src.rid)}${up("km","Kilometres",base.km,src.km)}${up("cng","CNG consumed (kg)",ed&&ed.cng?ed.cng:"",src.cng)}</div></div>
       <div class="card"><h2>Fleet</h2><div class="fgrid">${n("f-avail",base.avail,"Buses available (reliability)")}${n("f-used",base.used,"Buses used")}</div></div>
       <div class="card"><h2>Licence compliance</h2>
         <div class="up" data-k="lic"><div class="uphead"><span>Driver licence register</span>${seg("lic","file")}</div>
@@ -583,7 +594,7 @@ function vEntry(){
           <div class="upres" id="res-lic">${licSummary()}</div></div></div>
       <div class="card"><h2>Bus dispatch by route</h2><div class="tw"><table class="mt"><thead><tr><th>Route</th><th class="n">Planned</th><th class="n">Morning</th><th class="n">Evening</th></tr></thead><tbody>
         ${base.routes.map((r,i)=>`<tr><td>${r.code} ${esc(r.name)}</td><td><input id="r${i}-p" type="number" min="0" value="${r.plan}" aria-label="${r.code} planned"></td><td><input id="r${i}-m" type="number" min="0" value="${r.m}" aria-label="${r.code} morning"></td><td><input id="r${i}-e" type="number" min="0" value="${r.e}" aria-label="${r.code} evening"></td></tr>`).join("")}</tbody></table></div>
-        <div class="fgrid" style="margin-top:12px">${n("f-late",0,"Late morning buses")}${n("f-early",0,"Early morning buses")}</div></div>
+        <div class="fgrid" style="margin-top:12px">${n("f-late",ed?ed.late:0,"Late morning buses")}${n("f-early",ed?ed.early:0,"Early morning buses")}</div></div>
       <div class="card"><h2>Driver availability</h2><div class="tw"><table class="mt"><thead><tr><th></th><th class="n">Morning</th><th class="n">Evening</th></tr></thead><tbody>
         ${pair("reserve","Reserve drivers")}${pair("relief","Relief drivers")}${pair("dayoff","Day off")}${pair("sick","Sick")}${pair("emergency","Emergency")}${pair("leave","Annual leave")}${pair("absent","Absent")}</tbody></table></div>
         <div class="fgrid" style="margin-top:12px">${n("f-women",base.women,"Women drivers")}${n("f-men",base.men,"Men drivers")}</div>
@@ -601,7 +612,7 @@ function vEntry(){
       <div class="card"><h2>Plan for the following day</h2><textarea id="f-plan" rows="4" aria-label="Plan, one item per line">${esc(base.plan.join("\n"))}</textarea></div>
     </div>
     <aside class="card calc" aria-live="polite"><h2>Calculated for you</h2><div id="calc"></div>
-      <button class="btn pri" type="submit" style="margin-top:14px">Save daily report</button>
+      <button class="btn pri" type="submit" style="margin-top:14px">${ed?"Save changes":"Save daily report"}</button>
       <p class="note" style="margin-top:8px">Saves on this device. Then export it to Word and send it to the Head of Dispatch.</p></aside>
   </form>`;
 }
@@ -617,6 +628,13 @@ function initEntry(){
   $("#offRows").addEventListener("change",e=>{if(e.target.classList.contains("offcat")||e.target.classList.contains("actcat")){const d=e.target.parentElement.querySelector(".offdesc,.actdesc");d.hidden=e.target.value!=="Other";if(!d.hidden)d.focus()}});
   $("#addInc").onclick=()=>addInc();$("#addCh").onclick=()=>addCh();
   UPSRC={};
+  const ed=st.edit&&RECORDS.find(r=>r.date===st.edit);
+  if(ed){UPSRC=JSON.parse(JSON.stringify(ed.src||{}));
+    (ed.offences||[]).forEach(o=>{const oc=/^Other: /.test(o.category),oa=/^Other: /.test(o.action);addOff({...o,category:oc?"Other":o.category,action:oa?"Other":o.action});const tr=$("#offRows").lastElementChild;
+      if(oc)tr.querySelector(".offdesc").value=o.category.slice(7).replace("(no description)","");if(oa)tr.querySelector(".actdesc").value=o.action.slice(7).replace("(no description)","")});
+    (ed.incidents||[]).forEach(i=>addInc(i));(ed.challenges||[]).forEach(c=>addCh(c));}
+  $("#f-date").addEventListener("change",e=>{if(st.edit)return;const ex=RECORDS.find(r=>r.date===e.target.value);
+    $("#dateWarn")&&$("#dateWarn").remove();if(ex)e.target.insertAdjacentHTML("afterend",`<p class="uperr" id="dateWarn">A report for this date is already saved. Saving will replace it. <a href="#entry" data-act="edit-day" data-v="${ex.date}">Edit that report instead</a></p>`)});
   $("#entryForm").addEventListener("click",e=>{
     const sb=e.target.closest(".seg button");
     if(sb){const box=sb.closest(".up"),k=box.dataset.k,mode=sb.dataset.mode;
@@ -628,7 +646,7 @@ function initEntry(){
   });
   $("#entryForm").addEventListener("change",e=>{const t=e.target;if(t.type!=="file"||!t.files[0])return;const k=t.id.slice(2),file=t.files[0];
     if(!window.XLSX){toast("The spreadsheet reader did not load. Check your connection and try again.");return}
-    const fr=new FileReader();fr.onload=()=>{try{const wb=XLSX.read(new Uint8Array(fr.result),{type:"array",cellDates:true});const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,blankrows:false});applyUpload(k,rows,file.name)}catch(err){$("#res-"+k).innerHTML=`<p class="uperr">Could not read ${esc(file.name)}. Save it as .xlsx or .csv and try again.</p>`}};fr.readAsArrayBuffer(file)});
+    const fr=new FileReader();fr.onload=()=>{try{const wb=XLSX.read(new Uint8Array(fr.result),{type:"array",cellDates:true});const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,blankrows:false});applyUpload(k,rows,file.name)}catch(err){$("#res-"+k).innerHTML=`<p class="uperr">Could not read ${esc(file.name)}. Save it as .xlsx or .csv and try again.</p>`}};fr.readAsArrayBuffer(file);t.value=""});
   $("#entryForm").addEventListener("click",e=>{if(e.target.classList.contains("rowdel")){e.target.closest("tr").remove();calc()}});
   const f=$("#entryForm");f.addEventListener("input",calc);f.addEventListener("submit",e=>{e.preventDefault();
     const r=read();if(!r.date){toast("Choose a report date first.");return}
@@ -636,12 +654,12 @@ function initEntry(){
     if(!r.rid||!r.km||!r.routes.some(t=>t.m)){toast("Enter ridership, kilometres and the morning dispatch before submitting.");return}
     const ex=RECORDS.find(o=>o.date===r.date);
     const nm=$("#f-disp").value.trim();if(!nm){toast("Enter your name so it appears on the report.");$("#f-disp").focus();return}
-    ME.full_name=nm;r.dispatcher=nm;api.setMyName(nm);
+    r.dispatcher=nm;if(!st.edit){ME.full_name=nm;api.setMyName(nm)}
     r.offences.forEach(o=>delete o.missingDesc);
     const btn=f.querySelector("button[type=submit]");btn.disabled=true;btn.textContent="Saving…";
     api.submitReport(r,ME,ex&&ex.status==="approved"?"approved":"submitted").then(saved=>{
       const i=RECORDS.findIndex(o=>o.date===saved.date);if(i>=0)RECORDS[i]=saved;else RECORDS.push(saved);
-      st.date=saved.date;st.week=weekKey(saved.date);toast("Saved. Use Export to Word or Share to send it.");location.hash="daily"})
+      st.edit=null;st.date=saved.date;st.week=weekKey(saved.date);toast("Saved. Use Export to Word or Share to send it.");location.hash="daily"})
     .catch(err=>{btn.disabled=false;btn.textContent="Save daily report";toast("Could not save: "+err.message)})});
   calc();
 }
