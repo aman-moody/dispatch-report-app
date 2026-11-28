@@ -176,7 +176,7 @@ function monthWeeks(m){
 }
 
 /* ---------- State & routing ---------- */
-const st={date:null,week:null,month:null,ov:"week",ovDate:null,drill:null,sort:"total"};
+const st={date:null,week:null,month:null,ov:"day",ovDate:null,drill:null,sort:"total"};
 const ROUTES_V=["overview","daily","weekly","monthly","entry","import"];
 function route(){
   const h=location.hash.slice(1);let v=ROUTES_V.includes(h)?h:(RECORDS.length?"overview":"entry");
@@ -256,7 +256,7 @@ function kpiPanel(recs){
     <div class="kctl"><select id="ovDate" aria-label="Date">${recs.slice().reverse().map(r=>`<option value="${r.date}" ${r.date===last.date?"selected":""}>${dmy(r.date)} · ${dayName(r.date).slice(0,3)}</option>`).join("")}</select>
     <div class="seg" role="group" aria-label="Period">${[["day","Daily"],["week","Weekly"],["month","Monthly"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div></div>
     <div class="tiles">
-      ${tile("rid","Total ridership",fmt(rid),"passengers, "+dd,"wide")}
+      ${tile("rid","Total ridership",fmt(rid),(n===1?"riders, whole day":"riders, "+dd)+" · tap for station ranking","wide")}
       ${tile("km","Total kilometres",fmt(km),"km covered, "+dd)}
       ${tile("cng","CNG consumption",cngDays.length?fmt(cng)+" kg":"—",cngDays.length?fmt(cngKm/cng,2)+" km per kg":"no CNG figures entered")}
       ${tile("punct","Dispatch punctuality",pct(punct),fmt(M-late)+" of "+fmt(M)+" on time")}
