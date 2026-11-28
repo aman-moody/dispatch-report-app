@@ -242,9 +242,10 @@ function kpiPanel(recs){
   if(!st.ovDate||!recs.some(r=>r.date===st.ovDate))st.ovDate=recs[recs.length-1].date;
   const last=recs.find(r=>r.date===st.ovDate),p=st.ov;
   let days,label;
-  if(p==="day"){days=[last];label=dayName(last.date)+", "+dmy(last.date)}
-  else if(p==="week"){const k=weekKey(last.date);days=weekAgg(k).days.map(o=>o.r);label=weekLabel(k)}
-  else{const m=last.date.slice(0,7);days=recs.filter(r=>r.date.slice(0,7)===m);label=monthLabel(m)}
+  const cover=(a,b)=>{const need=+b.slice(-2)-+a.slice(-2)+1;return days.length<need?` (${days.length} of ${need} days reported)`:` (all ${need} days)`};
+  if(p==="day"){days=[last];label="Daily · "+dayName(last.date)+", "+dmy(last.date)}
+  else if(p==="week"){const k=weekKey(last.date),[a,b]=weekRange(k);days=weekAgg(k).days.map(o=>o.r);label="Weekly · Week "+ROMAN[+k.slice(-1)-1]+", "+dmy(a).slice(0,5)+" to "+dmy(b)+cover(a,b)}
+  else{const m=last.date.slice(0,7),a=m+"-01",b=m+"-"+String(lastDay(m)).padStart(2,"0");days=recs.filter(r=>r.date.slice(0,7)===m);label="Monthly · "+monthLabel(m)+", "+dmy(a).slice(0,5)+" to "+dmy(b)+cover(a,b)}
   const X=days.map(derive),M=sum(X.map(x=>x.m)),late=sum(days.map(r=>r.late+r.early));
   const rid=sum(days.map(r=>r.rid)),km=sum(days.map(r=>r.km));
   const punct=M?(M-late)/M*100:null,fa=sum(X.map(x=>x.fa))/X.length,lf=rid/M,kmBus=km/M,lc=LIC.total?(LIC.total-LIC.expired)/LIC.total*100:null;
@@ -253,7 +254,7 @@ function kpiPanel(recs){
   const tile=(key,lab,val,sub,cls="")=>`<button type="button" class="tile ${cls}${st.drill===key?" sel":""}" data-act="drill" data-v="${key}" aria-expanded="${st.drill===key}"><small>${lab}</small><b>${val}</b><span>${sub}</span></button>`;
   return `<div class="card kpis"><div class="kh"><h2>Performance · ${esc(label)}</h2>
     <div class="kctl"><select id="ovDate" aria-label="Date">${recs.slice().reverse().map(r=>`<option value="${r.date}" ${r.date===last.date?"selected":""}>${dmy(r.date)} · ${dayName(r.date).slice(0,3)}</option>`).join("")}</select>
-    <div class="seg" role="group" aria-label="Period">${[["day","Day"],["week","Week"],["month","Month"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div></div>
+    <div class="seg" role="group" aria-label="Period">${[["day","Daily"],["week","Weekly"],["month","Monthly"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div></div>
     <div class="tiles">
       ${tile("rid","Total ridership",fmt(rid),"passengers, "+dd,"wide")}
       ${tile("km","Total kilometres",fmt(km),"km covered, "+dd)}
@@ -289,7 +290,8 @@ function drillCard(k,days,X,label,dd){
       <div class="kh"><p class="note" style="margin:0">Ranked from highest to lowest${split?" by "+({total:"whole-day",peak:"peak-hour",off:"off-peak"})[st.sort]+" passengers. Peak hours: "+esc(S.peak):""}.</p>${sortSeg}</div>
       <div class="tw scrolly"><table class="list rank"><thead><tr><th class="n">#</th><th>Station</th><th></th>${split?'<th class="n">Peak</th><th class="n">Off-peak</th>':""}<th class="n">Whole day</th><th class="n">Share</th></tr></thead><tbody>
       ${list.map((e,i)=>`<tr${i===0?' class="top"':i===list.length-1&&list.length>2?' class="low"':""}><td class="n">${i+1}</td><td>${esc(e.g)}</td><td>${rankBar(e[key],max)}</td>${split?`<td class="n">${fmt(e.p)}</td><td class="n">${fmt(e.o)}</td>`:""}<td class="n">${fmt(e.v)}</td><td class="n">${pct(e.v/T*100,1)}</td></tr>`).join("")}</tbody></table></div>
-      ${missingNote(days,withD,"ridership")}`)}
+      ${missingNote(days,withD,"ridership")}
+      ${n>1?`<h3 class="sub">Day by day</h3>`+dayRows(split?["Peak","Off-peak","Whole day"]:["Ridership"],r=>{const d=r.src&&r.src.rid&&r.src.rid.peakSplit?r.src.rid.detail:null;return split?[d?fmt(sum(d.map(x=>x[2]))):"—",d?fmt(sum(d.map(x=>x[3]))):"—",fmt(r.rid)]:[fmt(r.rid)]},split?[fmt(TP),fmt(TO),fmt(sum(days.map(r=>r.rid)))]:[fmt(sum(days.map(r=>r.rid)))]):""}`)}
   if(k==="km"||k==="kmBus"||k==="cng"){
     const K=mergeDetail(days,"km"),C=mergeDetail(days,"cng"),isC=k==="cng",main=isC?C:K;
     const typed=isC?days.filter(r=>r.cng):days;
