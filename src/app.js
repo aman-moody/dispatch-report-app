@@ -106,6 +106,7 @@ function prevWeek(k){const n=+k.slice(-1);let key;if(n>1)key=k.slice(0,9)+(n-1);
 const $=s=>document.querySelector(s);
 const sum=a=>a.reduce((x,y)=>x+(+y||0),0);
 const fmt=(n,d=0)=>n==null||!isFinite(n)?"—":Number(n).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const sgn=n=>n>0?"+"+n:String(n);
 const pct=(n,d=2)=>n==null||!isFinite(n)?"—":fmt(n,d)+"%";
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const D=s=>new Date(s+"T00:00:00Z");
@@ -132,6 +133,8 @@ function derive(r){
   x.plan=sum(r.routes.map(t=>t.plan));x.m=sum(r.routes.map(t=>t.m));x.e=sum(r.routes.map(t=>t.e));
   x.shifts=x.m+x.e;
   x.attM=x.m+d.reserve[0]+d.relief[0];x.attE=x.e+d.reserve[1]+d.relief[1];x.att=x.attM+x.attE;
+  // Every bus dispatched needs a pair of drivers: one for the morning shift and one for the evening shift.
+  x.need=2*x.m;x.gapM=x.attM-x.m;x.gapE=x.attE-x.m;x.gap=x.att-x.need;
   const un=i=>d.dayoff[i]+d.sick[i]+d.emergency[i]+d.leave[i]+d.absent[i];
   x.unM=un(0);x.unE=un(1);x.un=x.unM+x.unE;
   x.opM=x.attM+x.unM;x.opE=x.attE+x.unE;x.op=x.opM+x.opE;
@@ -353,7 +356,7 @@ function driverCard(days,X,n,dd){
     <div class="tw"><table class="list"><thead><tr><th>Status</th><th class="n">${n>1?"Avg per day":"Drivers"}</th><th class="n">Share</th></tr></thead><tbody>
       ${cats.map(c=>`<tr><td><span class="dot" style="--c:${c[2]}"></span>${c[0]}</td><td class="n">${f1(c[1])}</td><td class="n">${pct(c[1]/tot*100,1)}</td></tr>`).join("")}
       <tr><td><b>Total operation drivers</b></td><td class="n"><b>${f1(tot)}</b></td><td class="n"></td></tr></tbody></table></div>
-    <div class="facts" style="margin-top:10px"><span>Reserve <b>${f1(res)}</b></span><span>Relief <b>${f1(rel)}</b></span><span>Special tasks on duty <b>${f1(spOn)}</b>, off <b>${f1(spOff)}</b></span><span>Driver pool <b>${S.pool}</b></span></div>
+    <div class="facts" style="margin-top:10px"><span>Reserve <b>${f1(res)}</b></span><span>Relief <b>${f1(rel)}</b></span><span>Special tasks on duty <b>${f1(spOn)}</b>, off <b>${f1(spOff)}</b></span><span>Driver pool <b>${S.pool}</b></span><span>Required, 2 per bus dispatched <b>${f1(sum(X.map(x=>x.need))/n)}</b></span><span>${sum(X.map(x=>x.gap))<0?"Shortage":"Spare"} <b style="color:${sum(X.map(x=>x.gap))<0?"var(--bad)":"inherit"}">${sgn(+f1(sum(X.map(x=>x.gap))/n).replace(/,/g,""))}</b>${n>1?" per day":""}</span></div>
     <p class="note" style="margin-top:8px">${n>1?"Daily averages over "+dd+".":"Morning and evening shifts combined."} Operational counts drivers who attended, including reserve and relief.</p></div>`;
 }
 
@@ -425,6 +428,8 @@ function vDaily(){
         <tr class="tot"><td colspan="2">Total drivers on duty</td><td class="n">${x.plan}</td><td class="n">${x.m}</td><td class="n">${x.e}</td><td class="n">${x.shifts}</td></tr>
         ${drow("Reserve drivers",d.reserve[0],d.reserve[1])}${drow("Relief drivers",d.relief[0],d.relief[1])}
         <tr class="tot"><td colspan="3">Total drivers attended</td><td class="n">${x.attM}</td><td class="n">${x.attE}</td><td class="n">${x.att}</td></tr>
+        <tr><td colspan="3">Drivers required (a pair per bus dispatched)</td><td class="n">${x.m}</td><td class="n">${x.m}</td><td class="n">${x.need}</td></tr>
+        <tr class="${x.gap<0?"short":""}"><td colspan="3">${x.gap<0?"Driver shortage":"Spare drivers"} (attended minus required)</td><td class="n">${sgn(x.gapM)}</td><td class="n">${sgn(x.gapE)}</td><td class="n"><b>${sgn(x.gap)}</b></td></tr>
         ${drow("Drivers day off",d.dayoff[0],d.dayoff[1])}${drow("Sick",d.sick[0],d.sick[1])}${drow("Emergency",d.emergency[0],d.emergency[1])}${drow("Annual leave",d.leave[0],d.leave[1])}${drow("Absent",d.absent[0],d.absent[1])}
         <tr class="tot"><td colspan="3">Total unavailable drivers</td><td class="n">${x.unM}</td><td class="n">${x.unE}</td><td class="n">${x.un}</td></tr>
         <tr class="tot"><td colspan="3">Total operation drivers</td><td class="n">${x.opM}</td><td class="n">${x.opE}</td><td class="n">${x.op}</td></tr>
@@ -683,7 +688,7 @@ function read(){
 function calc(){
   const r=read();if(!r.km||!r.routes.some(t=>t.m)){$("#calc").innerHTML='<p class="note">Enter kilometres and dispatch to see the figures.</p>';return}
   const x=derive(r);const row=(l,v,bad)=>`<div class="row ${bad?"bad":""}"><span>${l}</span><b>${v}</b></div>`;
-  $("#calc").innerHTML=row("Dispatched / planned",x.m+" / "+x.plan,x.m<x.plan)+row("Dispatch rate",pct(x.dispatchPct,1),x.dispatchPct<100)+row("Punctuality",pct(x.punct))+row("Fleet availability",pct(x.fa))+row("Under maintenance",x.maint)+row("Passengers per km",fmt(x.paxKm,1))+row("Load factor",fmt(x.lf))+row("Km per bus",fmt(x.kmBus))+row("Km per driver",fmt(x.kmDriver))+row("Drivers attended",x.att)+row("Drivers unavailable",x.un)+row("Total drivers",x.totalDrivers)+row("Variation vs pool",x.variation,x.variation!==0);
+  $("#calc").innerHTML=row("Dispatched / planned",x.m+" / "+x.plan,x.m<x.plan)+row("Dispatch rate",pct(x.dispatchPct,1),x.dispatchPct<100)+row("Punctuality",pct(x.punct))+row("Fleet availability",pct(x.fa))+row("Under maintenance",x.maint)+row("Passengers per km",fmt(x.paxKm,1))+row("Load factor",fmt(x.lf))+row("Km per bus",fmt(x.kmBus))+row("Km per driver",fmt(x.kmDriver))+row("Drivers attended",x.att)+row("Drivers required (2 per bus)",x.need)+row(x.gap<0?"Driver shortage":"Spare drivers",sgn(x.gap),x.gap<0)+row("Drivers unavailable",x.un)+row("Total drivers",x.totalDrivers)+row("Variation vs pool",x.variation,x.variation!==0);
 }
 
 /* ---------- Word export ---------- */

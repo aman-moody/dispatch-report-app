@@ -188,3 +188,4 @@ nav.side .foot{display:flex;flex-direction:column;align-items:flex-start}
 .rank tr.low .rbar i,tr.low .rbar i{background:var(--bad)}
 @media (max-width:640px){.rank th:nth-child(3),.rank td:nth-child(3){display:none}}
 .warnbar{background:var(--warn-soft);color:var(--ink);border-bottom:1px solid var(--warn);padding:12px 16px;font-size:14px;line-height:1.45}
+.short td{color:var(--bad);font-weight:600}
