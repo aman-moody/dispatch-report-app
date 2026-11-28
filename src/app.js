@@ -9,7 +9,7 @@ const UPGROUP=/route|bus|plate|vehicle|reg|station|terminal/i;
 const UPLABEL={rid:"Ridership",km:"Kilometres",cng:"CNG (kg)"};
 function seg(k,mode){return `<div class="seg" role="group" aria-label="Entry method"><button type="button" data-mode="type" class="${mode==="type"?"on":""}">Type in</button><button type="button" data-mode="file" class="${mode==="file"?"on":""}">Upload file</button></div>`}
 function up(k,label,val){
-  const cols={rid:"route or station, and passengers",km:"bus number, and kilometres",cng:"bus number, and CNG in kg"}[k];
+  const cols={rid:"station, and passengers. Add a time column (or Peak and Off-peak columns) to rank stations by peak and off-peak hours",km:"bus number, and kilometres",cng:"bus number, and CNG in kg"}[k];
   return `<div class="up" data-k="${k}"><div class="uphead"><span>${label}</span>${seg(k,"type")}</div>
     <input id="f-${k}" type="number" min="0" value="${val}" ${k==="cng"?'placeholder="optional"':""} aria-label="${label}">
     <div class="upfile" hidden><div class="upbtns"><input type="file" id="u-${k}" accept=".csv,.xlsx,.xls" aria-label="${label} file"></div>
@@ -17,17 +17,33 @@ function up(k,label,val){
 }
 function num(v){if(typeof v==="number")return v;const n=parseFloat(String(v??"").replace(/,/g,""));return isFinite(n)?n:null}
 function findHeader(rows){for(let i=0;i<Math.min(rows.length,10);i++){if(rows[i]&&rows[i].filter(c=>typeof c==="string"&&c.trim()).length>=2)return i}return 0}
+const TIMECOL=/time|hour|saa|muda/i;
+function peakRanges(){return String(S.peak||"").split(/[,;]/).map(p=>p.match(/(\d{1,2})(?::(\d{2}))?\s*[-–to]+\s*(\d{1,2})(?::(\d{2}))?/)).filter(Boolean).map(m=>[+m[1]+(+m[2]||0)/60,+m[3]+(+m[4]||0)/60])}
+function hourOf(v){if(v instanceof Date)return v.getHours()+v.getMinutes()/60;if(typeof v==="number")return (v%1)*24;const m=String(v??"").match(/(\d{1,2}):(\d{2})/);if(m)return +m[1]+ +m[2]/60;const n=parseFloat(v);return isFinite(n)&&n>=0&&n<24?n:null}
+const isPeak=hr=>peakRanges().some(([a,b])=>hr>=a&&hr<b);
 function analyse(k,rows){
   const h=findHeader(rows),head=(rows[h]||[]).map(c=>String(c??""));
-  let vc=head.findIndex(c=>UPCOLS[k].test(c));
+  const offc=k==="rid"?head.findIndex(c=>/off.?peak/i.test(c)):-1,pkc=k==="rid"?head.findIndex(c=>/peak/i.test(c)&&!/off.?peak/i.test(c)):-1;
+  const tc=k==="rid"?head.findIndex(c=>TIMECOL.test(c)&&!/peak/i.test(c)):-1;
+  let vc=head.findIndex((c,i)=>UPCOLS[k].test(c)&&i!==tc&&i!==offc&&i!==pkc);
   const body=rows.slice(h+1).filter(r=>r&&r.some(c=>c!==null&&c!==""));
-  if(vc<0){for(let c=head.length-1;c>=0;c--){if(body.filter(r=>num(r[c])!=null).length>body.length/2){vc=c;break}}}
-  if(vc<0)return {error:"No column of numbers found. Name the column, for example \""+UPLABEL[k]+"\"."};
-  const gc=head.findIndex((c,i)=>i!==vc&&UPGROUP.test(c));
-  let total=0,used=0;const by={};
-  body.forEach(r=>{const v=num(r[vc]);if(v==null)return;if(gc>=0&&/total/i.test(String(r[gc])))return;total+=v;used++;if(gc>=0){const g=String(r[gc]??"—").trim();by[g]=(by[g]||0)+v}});
-  const groups=Object.entries(by).sort((a,b)=>b[1]-a[1]);
-  return {total:Math.round(total*100)/100,rows:used,col:head[vc]||"column "+(vc+1),groupCol:gc>=0?head[gc]:null,groups,count:groups.length};
+  if(vc<0&&!(pkc>=0&&offc>=0)){for(let c=head.length-1;c>=0;c--){if(c!==tc&&body.filter(r=>num(r[c])!=null).length>body.length/2){vc=c;break}}}
+  const split2=pkc>=0&&offc>=0;
+  if(vc<0&&!split2)return {error:"No column of numbers found. Name the column, for example \""+UPLABEL[k]+"\"."};
+  const gcs=head.findIndex((c,i)=>i!==vc&&/station|stop|kituo/i.test(c));
+  const gc=k==="rid"&&gcs>=0?gcs:head.findIndex((c,i)=>i!==vc&&i!==tc&&UPGROUP.test(c));
+  const hasSplit=split2||tc>=0;
+  let total=0,used=0;const by={},pk={},off={};
+  body.forEach(r=>{if(gc>=0&&/total/i.test(String(r[gc])))return;
+    let v,p=null;
+    if(split2){const a=num(r[pkc])||0,b=num(r[offc])||0;p=a;v=vc>=0&&num(r[vc])!=null?num(r[vc]):a+b}
+    else{v=num(r[vc]);if(v==null)return;if(tc>=0){const hr=hourOf(r[tc]);p=hr!=null&&isPeak(hr)?v:0}}
+    total+=v;used++;const g=gc>=0?String(r[gc]??"—").trim():"All";
+    by[g]=(by[g]||0)+v;if(p!=null){pk[g]=(pk[g]||0)+p;off[g]=(off[g]||0)+(v-p)}});
+  const r2=n=>Math.round(n*100)/100;
+  const groups=Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([g,v])=>[g,r2(v)]);
+  const detail=gc>=0?groups.map(([g,v])=>hasSplit?[g,v,r2(pk[g]||0),r2(off[g]||0)]:[g,v]):null;
+  return {total:r2(total),rows:used,col:split2&&vc<0?head[pkc]+" + "+head[offc]:head[vc]||"column "+(vc+1),groupCol:gc>=0?head[gc]:null,groups:gc>=0?groups:[],count:gc>=0?groups.length:0,detail,peakSplit:hasSplit&&gc>=0};
 }
 function parseDate(v){if(v instanceof Date)return v;if(typeof v==="number")return new Date(Date.UTC(1899,11,30)+v*864e5);const s=String(v??"").trim();let m=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);if(m)return new Date(Date.UTC(+m[3],+m[2]-1,+m[1]));m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));return null}
 function analyseLic(rows,asOf){
@@ -49,14 +65,14 @@ function applyUpload(k,rows,name){
     box.innerHTML=licSummary()+(a.list.length?`<div class="chips">${a.list.slice(0,6).map(d=>`<span>${esc(d.name)} · ${d.days<0?"expired":d.days+" days"}</span>`).join("")}</div>`:"")+(a.bad?`<p class="uperr">${a.bad} rows had no readable expiry date.</p>`:"");toast("Licence register analysed: "+a.total+" drivers");return}
   const a=analyse(k,rows);if(a.error){box.innerHTML=`<p class="uperr">${esc(name)}: ${a.error}</p>`;return}
   const inp=$("#f-"+k);inp.value=a.total;inp.readOnly=true;
-  UPSRC[k]={file:name,rows:a.rows,col:a.col,groupCol:a.groupCol,count:a.count,top:a.groups.slice(0,8)};
+  UPSRC[k]={file:name,rows:a.rows,col:a.col,groupCol:a.groupCol,count:a.count,top:a.groups.slice(0,8),detail:a.detail,peakSplit:a.peakSplit};
   box.innerHTML=`<div><b>${fmt(a.total,k==="cng"?1:0)}</b> from ${a.rows} rows of ${esc(name)} (column "${esc(a.col)}")</div>`+
-    (a.groupCol?`<div class="note">By ${esc(a.groupCol.toLowerCase())}: ${a.count} found${k!=="rid"?", average "+fmt(a.total/a.count,1)+" per "+esc(a.groupCol.toLowerCase()):""}</div><div class="chips">${a.groups.slice(0,6).map(([g,v])=>`<span>${esc(g)} ${fmt(v)}</span>`).join("")}${a.count>6?`<span>+${a.count-6} more</span>`:""}</div>`:"");
+    (a.peakSplit?`<div class="note">Peak hours ${fmt(sum(a.detail.map(d=>d[2])))} · off-peak ${fmt(sum(a.detail.map(d=>d[3])))}</div>`:"")+(a.groupCol?`<div class="note">By ${esc(a.groupCol.toLowerCase())}: ${a.count} found${k!=="rid"?", average "+fmt(a.total/a.count,1)+" per "+esc(a.groupCol.toLowerCase()):""}</div><div class="chips">${a.groups.slice(0,6).map(([g,v])=>`<span>${esc(g)} ${fmt(v)}</span>`).join("")}${a.count>6?`<span>+${a.count-6} more</span>`:""}</div>`:"");
   calc();toast(UPLABEL[k]+" file analysed");
 }
 function srcNote(r,k){const s=r.src&&r.src[k];if(!s)return "";return `<p class="srcnote">${UPLABEL[k]} calculated from ${esc(s.file)} (${s.rows} rows${s.groupCol?`, ${s.count} ${esc(s.groupCol.toLowerCase())}s`:""}). ${s.top.length?"Highest: "+s.top.slice(0,3).map(([g,v])=>esc(g)+" "+fmt(v)).join(", ")+".":""}</p>`}
 
-const S={company:"MOFAT Company Limited",dept:"Operations",fleet:85,pool:192,head:"",headTitle:"Head of Dispatch Team",lfBasis:"dispatched"};
+const S={company:"MOFAT Company Limited",dept:"Operations",fleet:85,pool:192,head:"",headTitle:"Head of Dispatch Team",lfBasis:"dispatched",peak:"06:00-10:00, 16:00-20:00"};
 let ROUTES=[{code:"202",name:"Mbagala – Gerezani"},{code:"201",name:"Mbagala – Kivukoni"},{code:"204",name:"Mbagala – Ilala Boma"}];
 const CATS={
  "Tools & Equipment":["Missing safety boots and live GPS tracking software.","Procure safety gear and implement a real-time GPS tracking system."],
@@ -160,7 +176,7 @@ function monthWeeks(m){
 }
 
 /* ---------- State & routing ---------- */
-const st={date:null,week:null,month:null,ov:"week"};
+const st={date:null,week:null,month:null,ov:"week",ovDate:null,drill:null,sort:"total"};
 const ROUTES_V=["overview","daily","weekly","monthly","entry","import"];
 function route(){
   const h=location.hash.slice(1);let v=ROUTES_V.includes(h)?h:(RECORDS.length?"overview":"entry");
@@ -184,7 +200,9 @@ document.addEventListener("change",e=>{const t=e.target;
   if(t.id==="selDate"){st.date=t.value;route()}
   if(t.id==="selWeek"){st.week=t.value;route()}
   if(t.id==="selMonth"){st.month=t.value;route()}
-  if(["setFleet","setPool","setCompany","setHead","setHeadTitle"].includes(t.id)){
+  if(t.id==="ovDate"){st.ovDate=t.value;route()}
+  if(["setFleet","setPool","setCompany","setHead","setHeadTitle","setPeak"].includes(t.id)){
+    if($("#setPeak")){const pv=$("#setPeak").value.trim();if(pv)S.peak=pv}
     S.fleet=+$("#setFleet").value||S.fleet;S.pool=+$("#setPool").value||S.pool;S.company=$("#setCompany").value||S.company;S.head=$("#setHead").value;S.headTitle=$("#setHeadTitle").value;
     api.saveSettings({...S,routes:ROUTES}).then(()=>{toast("Settings saved");$("#coName").textContent=S.company;route()}).catch(err=>toast("Could not save settings: "+err.message))}
 });
@@ -198,6 +216,8 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(
   if(a==="clear"){if(b.dataset.armed){api.clearAll();location.hash="entry";location.reload()}else{b.dataset.armed="1";b.textContent="Tap again to delete every report on this device";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete all data on this device"},5000)}}
   if(a==="del-day"){if(b.dataset.armed){api.deleteReport(v).then(()=>reload("Report for "+dmy(v)+" deleted"))}else{b.dataset.armed="1";b.textContent="Tap again to delete";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete"},4000)}}
   if(a==="ov"){st.ov=v;route()}
+  if(a==="drill"){st.drill=st.drill===v?null:v;st.sort="total";route();if(st.drill){const el=document.getElementById("drill");if(el)el.scrollIntoView({block:"start"})}}
+  if(a==="dsort"){st.sort=v;route();const el=document.getElementById("drill");if(el)el.scrollIntoView({block:"start"})}
   if(a==="open-week"){st.week=v;location.hash="weekly"}
   if(a==="open-month"){st.month=v;location.hash="monthly"}
   if(a==="export")exportWord();
@@ -219,28 +239,84 @@ const statusPill=s=>`<span class="pill ${s}">${({approved:"Approved",submitted:"
 
 /* ---------- Overview KPI panel ---------- */
 function kpiPanel(recs){
-  const last=recs[recs.length-1],p=st.ov;
+  if(!st.ovDate||!recs.some(r=>r.date===st.ovDate))st.ovDate=recs[recs.length-1].date;
+  const last=recs.find(r=>r.date===st.ovDate),p=st.ov;
   let days,label;
   if(p==="day"){days=[last];label=dayName(last.date)+", "+dmy(last.date)}
   else if(p==="week"){const k=weekKey(last.date);days=weekAgg(k).days.map(o=>o.r);label=weekLabel(k)}
-  else{const m=last.date.slice(0,7);days=recs.filter(r=>r.date.slice(0,7)===m);label=monthLabel(m)+" so far"}
+  else{const m=last.date.slice(0,7);days=recs.filter(r=>r.date.slice(0,7)===m);label=monthLabel(m)}
   const X=days.map(derive),M=sum(X.map(x=>x.m)),late=sum(days.map(r=>r.late+r.early));
   const rid=sum(days.map(r=>r.rid)),km=sum(days.map(r=>r.km));
   const punct=M?(M-late)/M*100:null,fa=sum(X.map(x=>x.fa))/X.length,lf=rid/M,kmBus=km/M,lc=LIC.total?(LIC.total-LIC.expired)/LIC.total*100:null;
   const n=days.length,dd=n+" day"+(n===1?"":"s");
-  const tile=(lab,val,sub,cls="")=>`<div class="tile ${cls}"><small>${lab}</small><b>${val}</b><span>${sub}</span></div>`;
+  const cngDays=days.filter(r=>r.cng),cng=sum(cngDays.map(r=>r.cng)),cngKm=sum(cngDays.map(r=>r.km));
+  const tile=(key,lab,val,sub,cls="")=>`<button type="button" class="tile ${cls}${st.drill===key?" sel":""}" data-act="drill" data-v="${key}" aria-expanded="${st.drill===key}"><small>${lab}</small><b>${val}</b><span>${sub}</span></button>`;
   return `<div class="card kpis"><div class="kh"><h2>Performance · ${esc(label)}</h2>
-    <div class="seg" role="group" aria-label="Period">${[["day","Latest day"],["week","This week"],["month","This month"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div>
+    <div class="kctl"><select id="ovDate" aria-label="Date">${recs.slice().reverse().map(r=>`<option value="${r.date}" ${r.date===last.date?"selected":""}>${dmy(r.date)} · ${dayName(r.date).slice(0,3)}</option>`).join("")}</select>
+    <div class="seg" role="group" aria-label="Period">${[["day","Day"],["week","Week"],["month","Month"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div></div>
     <div class="tiles">
-      ${tile("Total ridership",fmt(rid),"passengers, "+dd,"wide")}
-      ${tile("Total kilometres",fmt(km),"km covered, "+dd)}
-      ${tile("Dispatch punctuality",pct(punct),fmt(M-late)+" of "+fmt(M)+" on time")}
-      ${tile("Fleet availability",pct(fa),"average of "+S.fleet+" planned buses")}
-      ${tile("Average load factor",fmt(lf),"passengers per bus dispatched")}
-      ${tile("Average km per bus",fmt(kmBus),"km per bus dispatched per day")}
-      ${tile("Licence compliance",pct(lc,1),LIC.expired+" expired · "+LIC.soon+" expiring within a month")}
-    </div></div>
+      ${tile("rid","Total ridership",fmt(rid),"passengers, "+dd,"wide")}
+      ${tile("km","Total kilometres",fmt(km),"km covered, "+dd)}
+      ${tile("cng","CNG consumption",cngDays.length?fmt(cng)+" kg":"—",cngDays.length?fmt(cngKm/cng,2)+" km per kg":"no CNG figures entered")}
+      ${tile("punct","Dispatch punctuality",pct(punct),fmt(M-late)+" of "+fmt(M)+" on time")}
+      ${tile("fa","Fleet availability",pct(fa),"average of "+S.fleet+" planned buses")}
+      ${tile("lf","Average load factor",fmt(lf),"passengers per bus dispatched")}
+      ${tile("kmBus","Average km per bus",fmt(kmBus),"km per bus dispatched per day")}
+      ${tile("lic","Licence compliance",pct(lc,1),LIC.expired+" expired · "+LIC.soon+" expiring within a month")}
+    </div><p class="note" style="margin:0">Tap a figure to see its breakdown.</p></div>
+  ${st.drill?drillCard(st.drill,days,X,label,dd):""}
   <div class="grid2 even">${dispatchCard(days,X,n,dd)}${driverCard(days,X,n,dd)}</div>`;
+}
+/* ---------- Overview drill-down ---------- */
+function mergeDetail(days,k){const by={};let withD=0,split=true;
+  days.forEach(r=>{const s=r.src&&r.src[k];if(!s||!s.detail)return;withD++;if(!s.peakSplit)split=false;
+    s.detail.forEach(([g,v,p,o])=>{const e=by[g]||(by[g]={g,v:0,p:0,o:0,n:0});e.v+=v;e.p+=p||0;e.o+=o||0;e.n++})});
+  return {list:Object.values(by),withD,split:withD>0&&split}}
+function rankBar(v,max){return `<span class="rbar"><i style="width:${max?Math.max(1,v/max*100):0}%"></i></span>`}
+function missingNote(days,withD,what){const n=days.length-withD;return n?`<p class="note" style="margin-top:8px">${n} of ${days.length} day${days.length===1?"":"s"} had no ${what} file uploaded, so ${n===1?"it is":"they are"} left out of this ranking${withD?"":""}.</p>`:""}
+function drillCard(k,days,X,label,dd){
+  const n=days.length,title={rid:"Ridership by station",km:"Kilometres by bus",cng:"CNG consumption by bus",punct:"Dispatch punctuality",fa:"Fleet availability",lf:"Load factor",kmBus:"Kilometres per bus",lic:"Licence compliance"}[k];
+  const head=`<div class="kh"><h2>${title} · ${esc(label)}</h2><button class="btn sm" data-act="drill" data-v="${k}">Close</button></div>`;
+  const wrap=b=>`<div class="card drill" id="drill">${head}${b}</div>`;
+  const dayRows=(cols,rowFn,tot)=>`<div class="tw"><table class="list"><thead><tr><th>Day</th>${cols.map(c=>`<th class="n">${c}</th>`).join("")}</tr></thead><tbody>${days.map((r,i)=>`<tr><td>${dayName(r.date).slice(0,3)} ${dmy(r.date).slice(0,5)}</td>${rowFn(r,X[i]).map(v=>`<td class="n">${v}</td>`).join("")}</tr>`).join("")}${tot&&n>1?`<tr><td><b>Total</b></td>${tot.map(v=>`<td class="n"><b>${v}</b></td>`).join("")}</tr>`:""}</tbody></table></div>`;
+  if(k==="rid"){
+    const {list,withD,split}=mergeDetail(days,"rid");
+    if(!withD)return wrap(`<p>No station figures yet for ${esc(label)}. In the daily entry, choose <b>Upload file</b> under Ridership and use a file with a station column and passengers, plus a time column (or Peak and Off-peak columns) for the peak split.</p>`+dayRows(["Ridership"],r=>[fmt(r.rid)],[fmt(sum(days.map(r=>r.rid)))]));
+    const key=split?{total:"v",peak:"p",off:"o"}[st.sort]||"v":"v";list.sort((a,b)=>b[key]-a[key]);
+    const T=sum(list.map(e=>e.v)),TP=sum(list.map(e=>e.p)),TO=sum(list.map(e=>e.o)),max=Math.max(...list.map(e=>e[key]));
+    const sortSeg=split?`<div class="seg" role="group" aria-label="Rank by">${[["total","Whole day"],["peak","Peak hours"],["off","Off-peak"]].map(([v,l])=>`<button type="button" data-act="dsort" data-v="${v}" class="${st.sort===v?"on":""}">${l}</button>`).join("")}</div>`:"";
+    return wrap(`<div class="facts"><span>Stations <b>${list.length}</b></span><span>Passengers <b>${fmt(T)}</b></span>${split?`<span>Peak <b>${fmt(TP)}</b> (${pct(TP/T*100,1)})</span><span>Off-peak <b>${fmt(TO)}</b> (${pct(TO/T*100,1)})</span>`:""}</div>
+      <div class="kh"><p class="note" style="margin:0">Ranked from highest to lowest${split?" by "+({total:"whole-day",peak:"peak-hour",off:"off-peak"})[st.sort]+" passengers. Peak hours: "+esc(S.peak):""}.</p>${sortSeg}</div>
+      <div class="tw scrolly"><table class="list rank"><thead><tr><th class="n">#</th><th>Station</th><th></th>${split?'<th class="n">Peak</th><th class="n">Off-peak</th>':""}<th class="n">Whole day</th><th class="n">Share</th></tr></thead><tbody>
+      ${list.map((e,i)=>`<tr${i===0?' class="top"':i===list.length-1&&list.length>2?' class="low"':""}><td class="n">${i+1}</td><td>${esc(e.g)}</td><td>${rankBar(e[key],max)}</td>${split?`<td class="n">${fmt(e.p)}</td><td class="n">${fmt(e.o)}</td>`:""}<td class="n">${fmt(e.v)}</td><td class="n">${pct(e.v/T*100,1)}</td></tr>`).join("")}</tbody></table></div>
+      ${missingNote(days,withD,"ridership")}`)}
+  if(k==="km"||k==="kmBus"||k==="cng"){
+    const K=mergeDetail(days,"km"),C=mergeDetail(days,"cng"),isC=k==="cng",main=isC?C:K;
+    const typed=isC?days.filter(r=>r.cng):days;
+    const daily=isC?dayRows(["CNG (kg)","Kilometres","Km per kg"],r=>[fmt(r.cng,1),fmt(r.km),r.cng?fmt(r.km/r.cng,2):"—"],[fmt(sum(typed.map(r=>r.cng)),1),fmt(sum(days.map(r=>r.km))),""])
+      :dayRows(["Kilometres","Buses dispatched","Km per bus"],(r,x)=>[fmt(r.km),fmt(x.m),fmt(x.kmBus,1)],[fmt(sum(days.map(r=>r.km))),fmt(sum(X.map(x=>x.m))),""]);
+    if(!main.withD)return wrap(`<p>No per-bus figures yet for ${esc(label)}. In the daily entry, choose <b>Upload file</b> under ${isC?"CNG":"Kilometres"} and use a file with a bus column and ${isC?"CNG in kg":"kilometres"}.</p>`+daily);
+    const kmBy={},cgBy={};K.list.forEach(e=>kmBy[e.g]=e);C.list.forEach(e=>cgBy[e.g]=e);
+    const list=main.list.sort((a,b)=>b.v-a.v),max=list[0].v,T=sum(list.map(e=>e.v));
+    const avg=T/list.length;
+    const extra=isC?'<th class="n">Km</th><th class="n">Km per kg</th>':(C.withD?'<th class="n">CNG (kg)</th><th class="n">Km per kg</th>':"");
+    const ex=e=>{if(isC){const m=kmBy[e.g];return `<td class="n">${m?fmt(m.v):"—"}</td><td class="n">${m&&e.v?fmt(m.v/e.v,2):"—"}</td>`}if(!C.withD)return "";const c=cgBy[e.g];return `<td class="n">${c?fmt(c.v,1):"—"}</td><td class="n">${c&&c.v?fmt(e.v/c.v,2):"—"}</td>`};
+    const u=isC?" kg":" km";
+    return wrap(`<div class="facts"><span>Buses <b>${list.length}</b></span><span>Total <b>${fmt(T,isC?1:0)}${u}</b></span><span>Average per bus <b>${fmt(avg,1)}${u}</b></span>${n>1?`<span>Days <b>${n}</b></span>`:""}</div>
+      <p class="note" style="margin:0">${isC?"Buses ranked from highest to lowest CNG used":"Buses ranked from most to fewest kilometres"}${n>1?" over "+dd:""}. The lowest ${isC?"users":"performers"} are at the bottom.</p>
+      <div class="tw scrolly"><table class="list rank"><thead><tr><th class="n">#</th><th>Bus</th><th></th><th class="n">${isC?"CNG (kg)":"Km"}</th>${n>1?'<th class="n">Days</th><th class="n">Per day</th>':""}${extra}</tr></thead><tbody>
+      ${list.map((e,i)=>`<tr${i===0?' class="top"':i===list.length-1&&list.length>2?' class="low"':""}><td class="n">${i+1}</td><td>${esc(e.g)}</td><td>${rankBar(e.v,max)}</td><td class="n">${fmt(e.v,isC?1:0)}</td>${n>1?`<td class="n">${e.n}</td><td class="n">${fmt(e.v/e.n,1)}</td>`:""}${ex(e)}</tr>`).join("")}</tbody></table></div>
+      ${missingNote(days,main.withD,isC?"CNG":"kilometres")}<h3 class="sub">Day by day</h3>${daily}`)}
+  if(k==="punct"){const M=sum(X.map(x=>x.m)),L=sum(days.map(r=>r.late)),E=sum(days.map(r=>r.early));
+    return wrap(`<div class="facts"><span>Morning dispatch <b>${fmt(M)}</b></span><span>On time <b>${fmt(M-L-E)}</b></span><span>Late <b>${fmt(L)}</b></span><span>Early <b>${fmt(E)}</b></span></div>`+
+      dayRows(["Dispatched","On time","Late","Early","Punctuality"],(r,x)=>[fmt(x.m),fmt(x.onTime),fmt(r.late),fmt(r.early),pct(x.punct,1)],[fmt(M),fmt(M-L-E),fmt(L),fmt(E),pct(M?(M-L-E)/M*100:null,1)]))}
+  if(k==="fa")return wrap(`<p class="note" style="margin:0">Planned fleet: ${S.fleet} buses.</p>`+dayRows(["Available","Under maintenance","Used","Availability"],(r,x)=>[fmt(r.avail),fmt(x.maint),fmt(r.used),pct(x.fa,1)],[fmt(sum(days.map(r=>r.avail))/n,1)+" avg",fmt(sum(X.map(x=>x.maint))/n,1)+" avg",fmt(sum(days.map(r=>r.used))/n,1)+" avg",pct(sum(X.map(x=>x.fa))/n,1)]));
+  if(k==="lf"){const R=sum(days.map(r=>r.rid)),M=sum(X.map(x=>x.m));
+    return wrap(`<p class="note" style="margin:0">Load factor is ridership divided by buses dispatched in the morning.</p>`+dayRows(["Ridership","Buses dispatched","Load factor"],(r,x)=>[fmt(r.rid),fmt(x.m),fmt(x.lf)],[fmt(R),fmt(M),fmt(R/M)]))}
+  if(k==="lic"){const L=LIC.list||[];
+    return wrap(`<div class="facts"><span>Drivers <b>${fmt(LIC.total)}</b></span><span>Expired <b>${fmt(LIC.expired)}</b></span><span>Expiring within a month <b>${fmt(LIC.soon)}</b></span></div><p class="note">Source: ${esc(LIC.source)}</p>`+
+      (L.length?`<div class="tw scrolly"><table class="list"><thead><tr><th>Driver</th><th>Licence no.</th><th>Expiry date</th><th>Status</th></tr></thead><tbody>${L.map(d=>`<tr${d.days<0?' class="low"':""}><td>${esc(d.name)}</td><td>${esc(d.no)}</td><td>${d.exp}</td><td>${d.days<0?"Expired "+(-d.days)+" days ago":"Expires in "+d.days+" days"}</td></tr>`).join("")}</tbody></table></div>`:`<p>No expired or soon-to-expire licences. Upload the licence register in the daily entry to check.</p>`))}
+  return "";
 }
 function dispatchCard(days,X,n,dd){
   const rt=ROUTES.map(r=>{const rows=days.map(d=>d.routes.find(x=>x.code===r.code)||{plan:0,m:0,e:0});return {code:r.code,name:r.name,plan:sum(rows.map(x=>x.plan)),m:sum(rows.map(x=>x.m)),e:sum(rows.map(x=>x.e))}});
@@ -284,12 +360,13 @@ function vOverview(){
       <div class="card"><h2>Weekly reviews</h2><div class="tw"><table class="list"><thead><tr><th>Week</th><th class="n">Days in</th><th>Status</th><th></th></tr></thead><tbody>${wk}</tbody></table></div></div>
       <div class="card"><h2>Monthly reports</h2><div class="tw"><table class="list"><tbody>
         ${monthKeys().reverse().map(m=>`<tr><td>${monthLabel(m)}</td><td>${statusPill(MONTH_STATUS[m]||"draft")}</td><td style="text-align:right"><button class="btn sm" data-act="open-month" data-v="${m}">Open</button></td></tr>`).join("")}</tbody></table></div></div>
-      <div class="card"><h2>Reference settings</h2><div class="fgrid" style="grid-template-columns:1fr 1fr">
+      <div class="card"><h2>Reference settings</h2><div class="fgrid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
         <label for="setFleet">Planned fleet (buses)<input id="setFleet" type="number" value="${S.fleet}" ${isAdmin()?"":"disabled"}></label>
         <label for="setPool">Driver pool<input id="setPool" type="number" value="${S.pool}" ${isAdmin()?"":"disabled"}></label>
         <label for="setCompany" style="grid-column:1/-1">Company name<input id="setCompany" type="text" value="${esc(S.company)}" ${isAdmin()?"":"disabled"}></label>
         <label for="setHead">Report signed by<input id="setHead" type="text" value="${esc(S.head)}" ${isAdmin()?"":"disabled"}></label>
         <label for="setHeadTitle">Title<input id="setHeadTitle" type="text" value="${esc(S.headTitle)}" ${isAdmin()?"":"disabled"}></label>
+        <label for="setPeak" style="grid-column:1/-1">Peak hours (for station ridership)<input id="setPeak" type="text" value="${esc(S.peak)}" ${isAdmin()?"":"disabled"}></label>
         <p class="note" style="margin-top:10px">Routes: ${ROUTES.map(r=>r.code+" "+r.name).join(", ")}.</p>
         </div>
     </div>
