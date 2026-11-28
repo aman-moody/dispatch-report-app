@@ -3,12 +3,18 @@
 // report's figures inside them so another copy of the app can import them.
 const STORE = "dispatch-report-app-offline-v1";
 
+// Some places (app previews, private windows, some file viewers) block browser
+// storage. Then the app keeps reports in memory for this visit only and says so.
+let memory = null;
+export const storageOK = (() => { try { const k = STORE + "-test"; localStorage.setItem(k, "1"); localStorage.removeItem(k); return true; } catch (e) { return false; } })();
 function read() {
+  if (!storageOK) return memory ? JSON.parse(memory) : {};
   try { return JSON.parse(localStorage.getItem(STORE) || "null") || {}; } catch (e) { return {}; }
 }
 function write(db) {
+  if (!storageOK) { memory = JSON.stringify(db); return; }
   try { localStorage.setItem(STORE, JSON.stringify(db)); }
-  catch (e) { throw new Error("This device's storage is full or blocked. Export a backup, then clear old reports."); }
+  catch (e) { throw new Error("This device's storage is full. Save a backup, then delete old reports."); }
 }
 function update(fn) { const db = read(); fn(db); write(db); }
 
@@ -58,5 +64,5 @@ export const api = {
     if (!j || j.app !== "dispatch-report-app" || !j.data) throw new Error("This is not a Dispatch Reports backup file.");
     write(j.data);
   },
-  clearAll() { try { localStorage.removeItem(STORE); } catch (e) {} },
+  clearAll() { memory = null; try { localStorage.removeItem(STORE); } catch (e) {} },
 };

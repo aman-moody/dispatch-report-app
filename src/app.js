@@ -1,4 +1,4 @@
-import {api} from "./db.js";
+import {api,storageOK} from "./db.js";
 import SAMPLE from "./sample-reports.json";
 /* ---------- Settings & reference data ---------- */
 /* ---------- Uploads: spreadsheet exports analysed in the browser ---------- */
@@ -123,6 +123,7 @@ const lastDay=m=>new Date(Date.UTC(+m.slice(0,4),+m.slice(5,7),0)).getUTCDate();
 const weekRange=k=>{const m=k.slice(0,7),n=+k.slice(-1),a=(n-1)*7+1,b=n===4?lastDay(m):n*7;return [m+"-"+String(a).padStart(2,"0"),m+"-"+String(b).padStart(2,"0")]};
 const sorted=()=>RECORDS.slice().sort((a,b)=>a.date<b.date?-1:1);
 function note(key,auto,tag="div"){const v=NOTES[key]??auto;return isHead()?`<${tag} class="ed" contenteditable="true" data-note="${key}" spellcheck="true">${v}</${tag}>`:`<${tag}>${v}</${tag}>`}
+window.__t=t=>toast(t);
 function toast(t){const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,2600)}
 
 /* ---------- Calculations for one day ---------- */
@@ -613,6 +614,7 @@ function vEntry(){
     </div>
     <aside class="card calc" aria-live="polite"><h2>Calculated for you</h2><div id="calc"></div>
       <button class="btn pri" type="submit" style="margin-top:14px">${ed?"Save changes":"Save daily report"}</button>
+      <p class="uperr" id="saveMsg" role="alert" hidden></p>
       <p class="note" style="margin-top:8px">Saves on this device. Then export it to Word and send it to the Head of Dispatch.</p></aside>
   </form>`;
 }
@@ -648,7 +650,9 @@ function initEntry(){
     if(!window.XLSX){toast("The spreadsheet reader did not load. Check your connection and try again.");return}
     const fr=new FileReader();fr.onload=()=>{try{const wb=XLSX.read(new Uint8Array(fr.result),{type:"array",cellDates:true});const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,blankrows:false});applyUpload(k,rows,file.name)}catch(err){$("#res-"+k).innerHTML=`<p class="uperr">Could not read ${esc(file.name)}. Save it as .xlsx or .csv and try again.</p>`}};fr.readAsArrayBuffer(file);t.value=""});
   $("#entryForm").addEventListener("click",e=>{if(e.target.classList.contains("rowdel")){e.target.closest("tr").remove();calc()}});
-  const f=$("#entryForm");f.addEventListener("input",calc);f.addEventListener("submit",e=>{e.preventDefault();
+  const f=$("#entryForm");f.addEventListener("input",calc);
+  const sm=$("#saveMsg"),toast=m=>{window.__t(m);if(sm){sm.textContent=m;sm.hidden=!/^(Choose|Add|Enter|Could)/.test(m)}};
+  f.addEventListener("submit",e=>{e.preventDefault();if(sm)sm.hidden=true;
     const r=read();if(!r.date){toast("Choose a report date first.");return}
     if(r.offences.some(o=>o.missingDesc)){toast("Add a description wherever Other is chosen before submitting.");const d=[...document.querySelectorAll(".offdesc,.actdesc")].find(i=>!i.hidden&&!i.value.trim());d&&d.focus();return}
     if(!r.rid||!r.km||!r.routes.some(t=>t.m)){toast("Enter ridership, kilometres and the morning dispatch before submitting.");return}
@@ -728,6 +732,7 @@ async function boot(){
       if(all.licence)LIC=all.licence;if(all.settings){const {routes,...rest}=all.settings;Object.assign(S,rest);if(routes&&routes.length)ROUTES=routes}}
   }catch(err){$("#view").innerHTML=`<div class="card"><h2>Could not open the saved reports</h2><p>${esc(err.message)}</p></div>`;return}
   $("#coName").textContent=S.company;
+  if(!storageOK)document.querySelector("main").insertAdjacentHTML("afterbegin",`<div class="warnbar" role="alert"><b>Reports can't be kept here.</b> This window blocks saving, which happens when the file is opened inside a preview or a private window. You can still fill in and export a report, but it is lost when you close this. To keep reports, download the file and open it in Chrome, Edge or Safari.</div>`);
   route();
 }
 
