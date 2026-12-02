@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0e5a4b">
+<meta name="theme-color" content="#be0b12">
+<link rel="icon" id="favicon" href="data:,">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dispatch">
 <title>Dispatch Reports</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -12,22 +18,24 @@
 <body>
 <div class="shell">
   <nav class="side" aria-label="Main">
-    <div class="brand"><div class="mark">DR</div><div><b>Dispatch Reports</b><small id="coName"></small></div></div>
-    <a href="#overview" data-r="overview" data-role="head">Overview</a>
-    <div class="sep" data-role="all">Reports</div>
-    <a href="#daily" data-r="daily" data-role="all">Daily report</a>
-    <a href="#weekly" data-r="weekly" data-role="head">Weekly review</a>
-    <a href="#monthly" data-r="monthly" data-role="head">Monthly report</a>
-    <div class="sep" data-role="all">Dispatchers</div>
-    <a href="#entry" data-r="entry" data-role="all">New daily entry</a>
-    <a href="#people" data-r="people" data-role="admin">People</a>
-    <div class="foot"><span id="who"></span><button class="btn sm" data-act="signout" style="margin-top:8px">Sign out</button></div>
+    <img class="navmark" id="navMark" alt="MOFAT">
+    <div class="brand"><div class="logo"><img id="brandLogo" alt="MOFAT"></div><b>Dispatch Reports</b><small id="coName"></small></div>
+    <a href="#overview" data-r="overview">Overview</a>
+    <div class="sep">Reports</div>
+    <a href="#daily" data-r="daily">Daily report</a>
+    <a href="#weekly" data-r="weekly">Weekly review</a>
+    <a href="#monthly" data-r="monthly">Monthly report</a>
+    <div class="sep">Dispatchers</div>
+    <a href="#entry" data-r="entry">New daily entry</a>
+    <a href="#import" data-r="import">Import reports</a>
+    <button type="button" class="installbtn" id="installBtn" hidden>Install app</button>
+    <div class="foot">Works offline. Reports stay on this device until you export them.</div>
   </nav>
   <main><div class="wrap" id="view"></div></main>
 </div>
 <div class="toast" id="toast" hidden></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/html-docx-js@0.3.1/dist/html-docx.js"></script>
+<script src="/vendor/xlsx.full.min.js"></script>
+<script src="/vendor/html-docx.js"></script>
 <script type="module" src="/src/app.js"></script>
 </body>
 </html>

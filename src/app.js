@@ -1,4 +1,7 @@
-import {api} from "./db.js";
+import {api,storageOK} from "./db.js";
+import SAMPLE from "./sample-reports.json";
+import LOGO from "./brand/mofat-logo.png?inline";
+import MARK from "./brand/mofat-mark.png?inline";
 /* ---------- Settings & reference data ---------- */
 /* ---------- Uploads: spreadsheet exports analysed in the browser ---------- */
 let UPSRC={};
@@ -7,26 +10,49 @@ const UPCOLS={rid:/rid|passeng|pax|abiria|tap|ticket/i,km:/km|kilomet|distance|m
 const UPGROUP=/route|bus|plate|vehicle|reg|station|terminal/i;
 const UPLABEL={rid:"Ridership",km:"Kilometres",cng:"CNG (kg)"};
 function seg(k,mode){return `<div class="seg" role="group" aria-label="Entry method"><button type="button" data-mode="type" class="${mode==="type"?"on":""}">Type in</button><button type="button" data-mode="file" class="${mode==="file"?"on":""}">Upload file</button></div>`}
-function up(k,label,val){
-  const cols={rid:"route or station, and passengers",km:"bus number, and kilometres",cng:"bus number, and CNG in kg"}[k];
+function up(k,label,val,src){
+  if(src)return upHtml(k,label,val,src);
+  const cols={rid:"station, and passengers. Add a time column (or Peak and Off-peak columns) to rank stations by peak and off-peak hours",km:"bus number, and kilometres",cng:"bus number, and CNG in kg"}[k];
   return `<div class="up" data-k="${k}"><div class="uphead"><span>${label}</span>${seg(k,"type")}</div>
     <input id="f-${k}" type="number" min="0" value="${val}" ${k==="cng"?'placeholder="optional"':""} aria-label="${label}">
     <div class="upfile" hidden><div class="upbtns"><input type="file" id="u-${k}" accept=".csv,.xlsx,.xls" aria-label="${label} file"></div>
     <p class="note">Columns needed: ${cols}.</p></div><div class="upres" id="res-${k}"></div></div>`;
 }
+function upHtml(k,label,val,src){
+  return `<div class="up" data-k="${k}"><div class="uphead"><span>${label}</span>${seg(k,"file")}</div>
+    <input id="f-${k}" type="number" min="0" value="${val}" readonly aria-label="${label}">
+    <div class="upfile"><div class="upbtns"><input type="file" id="u-${k}" accept=".csv,.xlsx,.xls" aria-label="Replace ${label} file"></div>
+    <p class="note">Choose another file to replace it, or switch to Type in.</p></div>
+    <div class="upres" id="res-${k}"><div>Current file: <b>${esc(src.file)}</b> · ${fmt(val,k==="cng"?1:0)} from ${src.rows} rows</div></div></div>`}
 function num(v){if(typeof v==="number")return v;const n=parseFloat(String(v??"").replace(/,/g,""));return isFinite(n)?n:null}
 function findHeader(rows){for(let i=0;i<Math.min(rows.length,10);i++){if(rows[i]&&rows[i].filter(c=>typeof c==="string"&&c.trim()).length>=2)return i}return 0}
+const TIMECOL=/time|hour|saa|muda/i;
+function peakRanges(){return String(S.peak||"").split(/[,;]/).map(p=>p.match(/(\d{1,2})(?::(\d{2}))?\s*[-–to]+\s*(\d{1,2})(?::(\d{2}))?/)).filter(Boolean).map(m=>[+m[1]+(+m[2]||0)/60,+m[3]+(+m[4]||0)/60])}
+function hourOf(v){if(v instanceof Date)return v.getHours()+v.getMinutes()/60;if(typeof v==="number")return (v%1)*24;const m=String(v??"").match(/(\d{1,2}):(\d{2})/);if(m)return +m[1]+ +m[2]/60;const n=parseFloat(v);return isFinite(n)&&n>=0&&n<24?n:null}
+const isPeak=hr=>peakRanges().some(([a,b])=>hr>=a&&hr<b);
 function analyse(k,rows){
   const h=findHeader(rows),head=(rows[h]||[]).map(c=>String(c??""));
-  let vc=head.findIndex(c=>UPCOLS[k].test(c));
+  const offc=k==="rid"?head.findIndex(c=>/off.?peak/i.test(c)):-1,pkc=k==="rid"?head.findIndex(c=>/peak/i.test(c)&&!/off.?peak/i.test(c)):-1;
+  const tc=k==="rid"?head.findIndex(c=>TIMECOL.test(c)&&!/peak/i.test(c)):-1;
+  let vc=head.findIndex((c,i)=>UPCOLS[k].test(c)&&i!==tc&&i!==offc&&i!==pkc);
   const body=rows.slice(h+1).filter(r=>r&&r.some(c=>c!==null&&c!==""));
-  if(vc<0){for(let c=head.length-1;c>=0;c--){if(body.filter(r=>num(r[c])!=null).length>body.length/2){vc=c;break}}}
-  if(vc<0)return {error:"No column of numbers found. Name the column, for example \""+UPLABEL[k]+"\"."};
-  const gc=head.findIndex((c,i)=>i!==vc&&UPGROUP.test(c));
-  let total=0,used=0;const by={};
-  body.forEach(r=>{const v=num(r[vc]);if(v==null)return;if(gc>=0&&/total/i.test(String(r[gc])))return;total+=v;used++;if(gc>=0){const g=String(r[gc]??"—").trim();by[g]=(by[g]||0)+v}});
-  const groups=Object.entries(by).sort((a,b)=>b[1]-a[1]);
-  return {total:Math.round(total*100)/100,rows:used,col:head[vc]||"column "+(vc+1),groupCol:gc>=0?head[gc]:null,groups,count:groups.length};
+  if(vc<0&&!(pkc>=0&&offc>=0)){for(let c=head.length-1;c>=0;c--){if(c!==tc&&body.filter(r=>num(r[c])!=null).length>body.length/2){vc=c;break}}}
+  const split2=pkc>=0&&offc>=0;
+  if(vc<0&&!split2)return {error:"No column of numbers found. Name the column, for example \""+UPLABEL[k]+"\"."};
+  const gcs=head.findIndex((c,i)=>i!==vc&&/station|stop|kituo/i.test(c));
+  const gc=k==="rid"&&gcs>=0?gcs:head.findIndex((c,i)=>i!==vc&&i!==tc&&UPGROUP.test(c));
+  const hasSplit=split2||tc>=0;
+  let total=0,used=0;const by={},pk={},off={};
+  body.forEach(r=>{if(gc>=0&&/total/i.test(String(r[gc])))return;
+    let v,p=null;
+    if(split2){const a=num(r[pkc])||0,b=num(r[offc])||0;p=a;v=vc>=0&&num(r[vc])!=null?num(r[vc]):a+b}
+    else{v=num(r[vc]);if(v==null)return;if(tc>=0){const hr=hourOf(r[tc]);p=hr!=null&&isPeak(hr)?v:0}}
+    total+=v;used++;const g=gc>=0?String(r[gc]??"—").trim():"All";
+    by[g]=(by[g]||0)+v;if(p!=null){pk[g]=(pk[g]||0)+p;off[g]=(off[g]||0)+(v-p)}});
+  const r2=n=>Math.round(n*100)/100;
+  const groups=Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([g,v])=>[g,r2(v)]);
+  const detail=gc>=0?groups.map(([g,v])=>hasSplit?[g,v,r2(pk[g]||0),r2(off[g]||0)]:[g,v]):null;
+  return {total:r2(total),rows:used,col:split2&&vc<0?head[pkc]+" + "+head[offc]:head[vc]||"column "+(vc+1),groupCol:gc>=0?head[gc]:null,groups:gc>=0?groups:[],count:gc>=0?groups.length:0,detail,peakSplit:hasSplit&&gc>=0};
 }
 function parseDate(v){if(v instanceof Date)return v;if(typeof v==="number")return new Date(Date.UTC(1899,11,30)+v*864e5);const s=String(v??"").trim();let m=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);if(m)return new Date(Date.UTC(+m[3],+m[2]-1,+m[1]));m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));return null}
 function analyseLic(rows,asOf){
@@ -48,14 +74,14 @@ function applyUpload(k,rows,name){
     box.innerHTML=licSummary()+(a.list.length?`<div class="chips">${a.list.slice(0,6).map(d=>`<span>${esc(d.name)} · ${d.days<0?"expired":d.days+" days"}</span>`).join("")}</div>`:"")+(a.bad?`<p class="uperr">${a.bad} rows had no readable expiry date.</p>`:"");toast("Licence register analysed: "+a.total+" drivers");return}
   const a=analyse(k,rows);if(a.error){box.innerHTML=`<p class="uperr">${esc(name)}: ${a.error}</p>`;return}
   const inp=$("#f-"+k);inp.value=a.total;inp.readOnly=true;
-  UPSRC[k]={file:name,rows:a.rows,col:a.col,groupCol:a.groupCol,count:a.count,top:a.groups.slice(0,8)};
+  UPSRC[k]={file:name,rows:a.rows,col:a.col,groupCol:a.groupCol,count:a.count,top:a.groups.slice(0,8),detail:a.detail,peakSplit:a.peakSplit};
   box.innerHTML=`<div><b>${fmt(a.total,k==="cng"?1:0)}</b> from ${a.rows} rows of ${esc(name)} (column "${esc(a.col)}")</div>`+
-    (a.groupCol?`<div class="note">By ${esc(a.groupCol.toLowerCase())}: ${a.count} found${k!=="rid"?", average "+fmt(a.total/a.count,1)+" per "+esc(a.groupCol.toLowerCase()):""}</div><div class="chips">${a.groups.slice(0,6).map(([g,v])=>`<span>${esc(g)} ${fmt(v)}</span>`).join("")}${a.count>6?`<span>+${a.count-6} more</span>`:""}</div>`:"");
+    (a.peakSplit?`<div class="note">Peak hours ${fmt(sum(a.detail.map(d=>d[2])))} · off-peak ${fmt(sum(a.detail.map(d=>d[3])))}</div>`:"")+(a.groupCol?`<div class="note">By ${esc(a.groupCol.toLowerCase())}: ${a.count} found${k!=="rid"?", average "+fmt(a.total/a.count,1)+" per "+esc(a.groupCol.toLowerCase()):""}</div><div class="chips">${a.groups.slice(0,6).map(([g,v])=>`<span>${esc(g)} ${fmt(v)}</span>`).join("")}${a.count>6?`<span>+${a.count-6} more</span>`:""}</div>`:"");
   calc();toast(UPLABEL[k]+" file analysed");
 }
 function srcNote(r,k){const s=r.src&&r.src[k];if(!s)return "";return `<p class="srcnote">${UPLABEL[k]} calculated from ${esc(s.file)} (${s.rows} rows${s.groupCol?`, ${s.count} ${esc(s.groupCol.toLowerCase())}s`:""}). ${s.top.length?"Highest: "+s.top.slice(0,3).map(([g,v])=>esc(g)+" "+fmt(v)).join(", ")+".":""}</p>`}
 
-const S={company:"MOFAT Company Limited",dept:"Operations",fleet:85,pool:192,head:"",headTitle:"Head of Dispatch Team",lfBasis:"dispatched"};
+const S={company:"MOFAT Company Limited",dept:"Operations",fleet:85,pool:192,head:"",headTitle:"Head of Dispatch Team",lfBasis:"dispatched",peak:"06:00-10:00, 16:00-20:00"};
 let ROUTES=[{code:"202",name:"Mbagala – Gerezani"},{code:"201",name:"Mbagala – Kivukoni"},{code:"204",name:"Mbagala – Ilala Boma"}];
 const CATS={
  "Tools & Equipment":["Missing safety boots and live GPS tracking software.","Procure safety gear and implement a real-time GPS tracking system."],
@@ -82,6 +108,7 @@ function prevWeek(k){const n=+k.slice(-1);let key;if(n>1)key=k.slice(0,9)+(n-1);
 const $=s=>document.querySelector(s);
 const sum=a=>a.reduce((x,y)=>x+(+y||0),0);
 const fmt=(n,d=0)=>n==null||!isFinite(n)?"—":Number(n).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const sgn=n=>n>0?"+"+n:String(n);
 const pct=(n,d=2)=>n==null||!isFinite(n)?"—":fmt(n,d)+"%";
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const D=s=>new Date(s+"T00:00:00Z");
@@ -99,6 +126,7 @@ const lastDay=m=>new Date(Date.UTC(+m.slice(0,4),+m.slice(5,7),0)).getUTCDate();
 const weekRange=k=>{const m=k.slice(0,7),n=+k.slice(-1),a=(n-1)*7+1,b=n===4?lastDay(m):n*7;return [m+"-"+String(a).padStart(2,"0"),m+"-"+String(b).padStart(2,"0")]};
 const sorted=()=>RECORDS.slice().sort((a,b)=>a.date<b.date?-1:1);
 function note(key,auto,tag="div"){const v=NOTES[key]??auto;return isHead()?`<${tag} class="ed" contenteditable="true" data-note="${key}" spellcheck="true">${v}</${tag}>`:`<${tag}>${v}</${tag}>`}
+window.__t=t=>toast(t);
 function toast(t){const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,2600)}
 
 /* ---------- Calculations for one day ---------- */
@@ -107,6 +135,8 @@ function derive(r){
   x.plan=sum(r.routes.map(t=>t.plan));x.m=sum(r.routes.map(t=>t.m));x.e=sum(r.routes.map(t=>t.e));
   x.shifts=x.m+x.e;
   x.attM=x.m+d.reserve[0]+d.relief[0];x.attE=x.e+d.reserve[1]+d.relief[1];x.att=x.attM+x.attE;
+  // Every bus dispatched needs a pair of drivers: one for the morning shift and one for the evening shift.
+  x.need=2*x.m;x.gapM=x.attM-x.m;x.gapE=x.attE-x.m;x.gap=x.att-x.need;
   const un=i=>d.dayoff[i]+d.sick[i]+d.emergency[i]+d.leave[i]+d.absent[i];
   x.unM=un(0);x.unE=un(1);x.un=x.unM+x.unE;
   x.opM=x.attM+x.unM;x.opE=x.attE+x.unE;x.op=x.opM+x.opE;
@@ -118,6 +148,8 @@ function derive(r){
   x.paxKm=r.rid/r.km;x.lf=r.rid/(S.lfBasis==="used"?r.used:x.m);
   x.kmBus=r.km/x.m;x.kmDriver=r.km/x.shifts;
   x.cngRatio=r.cng?r.km/r.cng:null;
+  // CNG bus basis (Aman, 2 Dec 2026): morning counts the planned buses, afternoon counts the buses actually dispatched.
+  x.cngBuses=x.plan+x.e;x.cngPerBus=r.cng&&x.cngBuses?r.cng/x.cngBuses:null;x.kmPerCngBus=x.cngBuses?r.km/x.cngBuses:null;
   return x;
 }
 
@@ -159,37 +191,35 @@ function monthWeeks(m){
 }
 
 /* ---------- State & routing ---------- */
-const st={date:null,week:null,month:null,ov:"week"};
-const ROUTES_V=["overview","daily","weekly","monthly","entry","people"];
-function route(){
-  document.body.classList.toggle("signed-out",!ME);
-  if(!ME){$("#view").innerHTML=vLogin();return}
-  const h=location.hash.slice(1);let v=ROUTES_V.includes(h)?h:(isHead()?"overview":"entry");
-  if(!isHead()&&["overview","weekly","monthly"].includes(v))v="entry";
-  if(v==="people"&&!isAdmin())v=isHead()?"overview":"entry";
-  document.querySelectorAll("nav.side [data-role]").forEach(a=>a.hidden=!(a.dataset.role==="all"||(a.dataset.role==="head"&&isHead())||(a.dataset.role==="admin"&&isAdmin())));
+const st={date:null,week:null,month:null,ov:"day",edit:null,ovDate:null,drill:null,sort:"total"};
+const ROUTES_V=["overview","daily","weekly","monthly","entry","import"];
+function route(keep){const y=window.scrollY;
+  const h=location.hash.slice(1);let v=ROUTES_V.includes(h)?h:(RECORDS.length?"overview":"entry");
   document.querySelectorAll("nav.side a").forEach(a=>a.classList.toggle("on",a.dataset.r===v));
-  $("#who").textContent=(ME.full_name||ME.email)+" · "+({dispatcher:"Dispatcher",head:"Head of Dispatch",admin:"Admin"})[ME.role];
   if(!RECORDS.length&&["overview","daily","weekly","monthly"].includes(v)){$("#view").innerHTML=vEmpty();window.scrollTo(0,0);return}
-  pickDefaults();
-  $("#view").innerHTML=({overview:vOverview,daily:vDaily,weekly:vWeekly,monthly:vMonthly,entry:vEntry,people:vPeople})[v]();
+  pickDefaults();if(v!=="entry")st.edit=null;
+  $("#view").innerHTML=({overview:vOverview,daily:vDaily,weekly:vWeekly,monthly:vMonthly,entry:vEntry,import:vImport})[v]();
   if(v==="entry")initEntry();
-  if(v==="people")initPeople();
-  window.scrollTo(0,0);
+  if(v==="overview")placeDrill();
+  window.scrollTo(0,keep?y:0);
 }
 function pickDefaults(){const r=sorted();if(!r.length)return;const last=r[r.length-1].date;
   if(!st.date||!RECORDS.some(o=>o.date===st.date))st.date=last;
   if(!st.week||!weekKeys().includes(st.week))st.week=weekKey(last);
   if(!st.month||!monthKeys().includes(st.month))st.month=last.slice(0,7)}
 function monthKeys(){return [...new Set(sorted().map(r=>r.date.slice(0,7)))]}
-function vEmpty(){return `<div class="bar"><h1>No reports yet</h1></div><div class="card"><p>Reports appear here once a dispatcher submits the first daily report.</p><p style="margin-top:10px"><button class="btn pri" onclick="location.hash='entry'">New daily entry</button></p></div>`}
+function vEmpty(){return `<div class="bar"><h1>No reports on this device yet</h1></div><div class="card"><p>Fill in a daily report, or import the Word reports your dispatchers send you. Everything stays on this device and works without internet.</p>
+  <div class="bar" style="margin-top:14px"><button class="btn pri" onclick="location.hash='entry'">New daily entry</button><button class="btn" onclick="location.hash='import'">Import reports</button><button class="btn" data-act="sample">Try it with sample reports</button></div></div>`}
 window.addEventListener("hashchange",route);
+document.addEventListener("click",e=>{const a=e.target.closest("nav.side a[data-r=entry]");if(a&&st.edit){st.edit=null;if(location.hash==="#entry")route()}});
 const noteTimers={};document.addEventListener("input",e=>{const el=e.target.closest(".ed");if(!el)return;const k=el.dataset.note;NOTES[k]=el.innerHTML;clearTimeout(noteTimers[k]);noteTimers[k]=setTimeout(()=>api.saveNote(k,NOTES[k]).catch(err=>toast("Could not save your text: "+err.message)),800)});
 document.addEventListener("change",e=>{const t=e.target;
   if(t.id==="selDate"){st.date=t.value;route()}
   if(t.id==="selWeek"){st.week=t.value;route()}
   if(t.id==="selMonth"){st.month=t.value;route()}
-  if(["setFleet","setPool","setCompany","setHead","setHeadTitle"].includes(t.id)){
+  if(t.id==="ovDate"){st.ovDate=t.value;route(true)}
+  if(["setFleet","setPool","setCompany","setHead","setHeadTitle","setPeak"].includes(t.id)){
+    if($("#setPeak")){const pv=$("#setPeak").value.trim();if(pv)S.peak=pv}
     S.fleet=+$("#setFleet").value||S.fleet;S.pool=+$("#setPool").value||S.pool;S.company=$("#setCompany").value||S.company;S.head=$("#setHead").value;S.headTitle=$("#setHeadTitle").value;
     api.saveSettings({...S,routes:ROUTES}).then(()=>{toast("Settings saved");$("#coName").textContent=S.company;route()}).catch(err=>toast("Could not save settings: "+err.message))}
 });
@@ -197,15 +227,23 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(
   if(a==="open-day"){st.date=v;location.hash="daily";if(location.hash==="#daily")route()}
   if(a==="approve-day"){b.disabled=true;api.approveDay(v).then(()=>{RECORDS.find(r=>r.date===v).status="approved";toast("Daily report for "+dmy(v)+" approved");route()}).catch(err=>{b.disabled=false;toast("Could not approve: "+err.message)})}
   if(a==="approve-week"||a==="approve-month"){b.disabled=true;api.setPeriodStatus(v,"approved").then(()=>{(a==="approve-week"?WEEK_STATUS:MONTH_STATUS)[v]="approved";toast((a==="approve-week"?"Weekly review":"Monthly report")+" approved");route()}).catch(err=>{b.disabled=false;toast("Could not approve: "+err.message)})}
-  if(a==="signout"){api.signOut().then(()=>location.reload())}
-  if(a==="ov"){st.ov=v;route()}
+  if(a==="sample"){api.importReports(SAMPLE.map(r=>({...r.data,date:r.report_date,status:r.status,dispatcher:r.dispatcher_name}))).then(()=>reload("Loaded 8 sample reports from October 2026"))}
+  if(a==="share")shareWord();
+  if(a==="edit-day"){e.preventDefault();st.edit=v;if(location.hash==="#entry")route();else location.hash="entry"}
+  if(a==="cancel-edit"){st.edit=null;location.hash="daily"}
+  if(a==="backup")saveBackup();
+  if(a==="clear"){if(b.dataset.armed){api.clearAll();location.hash="entry";location.reload()}else{b.dataset.armed="1";b.textContent="Tap again to delete every report on this device";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete all data on this device"},5000)}}
+  if(a==="del-day"){if(b.dataset.armed){api.deleteReport(v).then(()=>reload("Report for "+dmy(v)+" deleted"))}else{b.dataset.armed="1";b.textContent="Tap again to delete";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete"},4000)}}
+  if(a==="ov"){st.ov=v;route(true)}
+  if(a==="drill"){st.drill=st.drill===v?null:v;st.sort="total";st.anim=!!st.drill;route(true);const t=document.querySelector(`.tile[data-v="${v}"]`);if(t)t.focus({preventScroll:true})}
+  if(a==="dsort"){st.sort=v;route(true)}
   if(a==="open-week"){st.week=v;location.hash="weekly"}
   if(a==="open-month"){st.month=v;location.hash="monthly"}
   if(a==="export")exportWord();
 });
 
 /* ---------- Shared bits ---------- */
-function letterhead(kind,meta){return `<div class="lh"><div class="co">${esc(S.company)}<small>${esc(S.dept)} Department · Dispatch Unit</small></div><div class="meta">${meta}</div></div>`}
+function letterhead(kind,meta){return `<div class="lh"><img class="lhlogo" src="${LOGO}" alt="MOFAT" width="150" height="47"><div class="co">${esc(S.company)}<small>${esc(S.dept)} Department · Dispatch Unit</small></div><div class="meta">${meta}</div></div>`}
 function sign(dateStr,title){return `<div class="sign"><span class="note">Prepared by</span><b>${esc(S.head)}</b><span>${esc(title||S.headTitle)}</span><span>${dateStr}</span></div>`}
 function bars(items,{h=200,fmtTick=v=>fmt(v/1000)+"k",label2}={}){
   const W=640,pl=46,pr=10,pt=18,pb=34,max=Math.max(...items.map(i=>i.v))*1.12||1;
@@ -220,28 +258,90 @@ const statusPill=s=>`<span class="pill ${s}">${({approved:"Approved",submitted:"
 
 /* ---------- Overview KPI panel ---------- */
 function kpiPanel(recs){
-  const last=recs[recs.length-1],p=st.ov;
+  if(!st.ovDate||!recs.some(r=>r.date===st.ovDate))st.ovDate=recs[recs.length-1].date;
+  const last=recs.find(r=>r.date===st.ovDate),p=st.ov;
   let days,label;
-  if(p==="day"){days=[last];label=dayName(last.date)+", "+dmy(last.date)}
-  else if(p==="week"){const k=weekKey(last.date);days=weekAgg(k).days.map(o=>o.r);label=weekLabel(k)}
-  else{const m=last.date.slice(0,7);days=recs.filter(r=>r.date.slice(0,7)===m);label=monthLabel(m)+" so far"}
+  const cover=(a,b)=>{const need=+b.slice(-2)-+a.slice(-2)+1;return days.length<need?` (${days.length} of ${need} days reported)`:` (all ${need} days)`};
+  if(p==="day"){days=[last];label="Daily · "+dayName(last.date)+", "+dmy(last.date)}
+  else if(p==="week"){const k=weekKey(last.date),[a,b]=weekRange(k);days=weekAgg(k).days.map(o=>o.r);label="Weekly · Week "+ROMAN[+k.slice(-1)-1]+", "+dmy(a).slice(0,5)+" to "+dmy(b)+cover(a,b)}
+  else{const m=last.date.slice(0,7),a=m+"-01",b=m+"-"+String(lastDay(m)).padStart(2,"0");days=recs.filter(r=>r.date.slice(0,7)===m);label="Monthly · "+monthLabel(m)+", "+dmy(a).slice(0,5)+" to "+dmy(b)+cover(a,b)}
   const X=days.map(derive),M=sum(X.map(x=>x.m)),late=sum(days.map(r=>r.late+r.early));
   const rid=sum(days.map(r=>r.rid)),km=sum(days.map(r=>r.km));
   const punct=M?(M-late)/M*100:null,fa=sum(X.map(x=>x.fa))/X.length,lf=rid/M,kmBus=km/M,lc=LIC.total?(LIC.total-LIC.expired)/LIC.total*100:null;
   const n=days.length,dd=n+" day"+(n===1?"":"s");
-  const tile=(lab,val,sub,cls="")=>`<div class="tile ${cls}"><small>${lab}</small><b>${val}</b><span>${sub}</span></div>`;
+  const cngDays=days.filter(r=>r.cng),cng=sum(cngDays.map(r=>r.cng)),cngKm=sum(cngDays.map(r=>r.km));
+  const tile=(key,lab,val,sub,cls="")=>`<button type="button" class="tile ${cls}${st.drill===key?" sel":""}" data-act="drill" data-v="${key}" aria-expanded="${st.drill===key}" aria-controls="drill"><i class="chev" aria-hidden="true"></i><small>${lab}</small><b>${val}</b><span>${sub}</span></button>`;
   return `<div class="card kpis"><div class="kh"><h2>Performance · ${esc(label)}</h2>
-    <div class="seg" role="group" aria-label="Period">${[["day","Latest day"],["week","This week"],["month","This month"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div>
+    <div class="kctl"><select id="ovDate" aria-label="Date">${recs.slice().reverse().map(r=>`<option value="${r.date}" ${r.date===last.date?"selected":""}>${dmy(r.date)} · ${dayName(r.date).slice(0,3)}</option>`).join("")}</select>
+    <div class="seg" role="group" aria-label="Period">${[["day","Daily"],["week","Weekly"],["month","Monthly"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div></div>
     <div class="tiles">
-      ${tile("Total ridership",fmt(rid),"passengers, "+dd,"wide")}
-      ${tile("Total kilometres",fmt(km),"km covered, "+dd)}
-      ${tile("Dispatch punctuality",pct(punct),fmt(M-late)+" of "+fmt(M)+" on time")}
-      ${tile("Fleet availability",pct(fa),"average of "+S.fleet+" planned buses")}
-      ${tile("Average load factor",fmt(lf),"passengers per bus dispatched")}
-      ${tile("Average km per bus",fmt(kmBus),"km per bus dispatched per day")}
-      ${tile("Licence compliance",pct(lc,1),LIC.expired+" expired · "+LIC.soon+" expiring within a month")}
-    </div></div>
+      ${tile("rid","Total ridership",fmt(rid),(n===1?"riders, whole day":"riders, "+dd)+" · tap for station ranking","wide")}
+      ${tile("km","Total kilometres",fmt(km),"km covered, "+dd)}
+      ${tile("cng","CNG consumption",cngDays.length?fmt(cng)+" kg":"—",cngDays.length?fmt(cngKm/cng,2)+" km per kg":"no CNG figures entered")}
+      ${tile("punct","Dispatch punctuality",pct(punct),fmt(M-late)+" of "+fmt(M)+" on time")}
+      ${tile("fa","Fleet availability",pct(fa),"average of "+S.fleet+" planned buses")}
+      ${tile("lf","Average load factor",fmt(lf),"passengers per bus dispatched")}
+      ${tile("kmBus","Average km per bus",fmt(kmBus),"km per bus dispatched per day")}
+      ${tile("lic","Licence compliance",pct(lc,1),LIC.expired+" expired · "+LIC.soon+" expiring within a month")}
+    </div><p class="note" style="margin:0">Tap a figure to open its summary below it. Tap again to close.</p></div>
+  ${st.drill?drillCard(st.drill,days,X,label,dd):""}
   <div class="grid2 even">${dispatchCard(days,X,n,dd)}${driverCard(days,X,n,dd)}</div>`;
+}
+/* ---------- Overview drill-down ---------- */
+// The summary opens as a dropdown directly under the row of the tapped figure.
+function placeDrill(){const d=document.getElementById("drill"),t=d&&document.querySelector(".tile.sel");if(!t)return;
+  const tiles=[...document.querySelectorAll(".kpis .tile")],top=t.offsetTop;let last=t;tiles.forEach(x=>{if(x.offsetTop===top)last=x});
+  last.after(d);if(st.anim){d.classList.add("open");st.anim=false}}
+function mergeDetail(days,k){const by={};let withD=0,split=true;
+  days.forEach(r=>{const s=r.src&&r.src[k];if(!s||!s.detail)return;withD++;if(!s.peakSplit)split=false;
+    s.detail.forEach(([g,v,p,o])=>{const e=by[g]||(by[g]={g,v:0,p:0,o:0,n:0});e.v+=v;e.p+=p||0;e.o+=o||0;e.n++})});
+  return {list:Object.values(by),withD,split:withD>0&&split}}
+function rankBar(v,max){return `<span class="rbar"><i style="width:${max?Math.max(1,v/max*100):0}%"></i></span>`}
+function missingNote(days,withD,what){const n=days.length-withD;return n?`<p class="note" style="margin-top:8px">${n} of ${days.length} day${days.length===1?"":"s"} had no ${what} file uploaded, so ${n===1?"it is":"they are"} left out of this ranking${withD?"":""}.</p>`:""}
+function drillCard(k,days,X,label,dd){
+  const n=days.length,title={rid:"Ridership by station",km:"Kilometres by bus",cng:"CNG consumption by bus",punct:"Dispatch punctuality",fa:"Fleet availability",lf:"Load factor",kmBus:"Kilometres per bus",lic:"Licence compliance"}[k];
+  const head=`<div class="kh"><h2>${title}</h2><button class="btn sm" data-act="drill" data-v="${k}" aria-label="Close summary">Close ▴</button></div>`;
+  const wrap=b=>`<div class="card drill" id="drill">${head}${b}</div>`;
+  const dayRows=(cols,rowFn,tot)=>`<div class="tw"><table class="list"><thead><tr><th>Day</th>${cols.map(c=>`<th class="n">${c}</th>`).join("")}</tr></thead><tbody>${days.map((r,i)=>`<tr><td>${dayName(r.date).slice(0,3)} ${dmy(r.date).slice(0,5)}</td>${rowFn(r,X[i]).map(v=>`<td class="n">${v}</td>`).join("")}</tr>`).join("")}${tot&&n>1?`<tr><td><b>Total</b></td>${tot.map(v=>`<td class="n"><b>${v}</b></td>`).join("")}</tr>`:""}</tbody></table></div>`;
+  if(k==="rid"){
+    const {list,withD,split}=mergeDetail(days,"rid");
+    if(!withD)return wrap(`<p>No station figures yet for ${esc(label)}. In the daily entry, choose <b>Upload file</b> under Ridership and use a file with a station column and passengers, plus a time column (or Peak and Off-peak columns) for the peak split.</p>`+dayRows(["Ridership"],r=>[fmt(r.rid)],[fmt(sum(days.map(r=>r.rid)))]));
+    const key=split?{total:"v",peak:"p",off:"o"}[st.sort]||"v":"v";list.sort((a,b)=>b[key]-a[key]);
+    const T=sum(list.map(e=>e.v)),TP=sum(list.map(e=>e.p)),TO=sum(list.map(e=>e.o)),max=Math.max(...list.map(e=>e[key]));
+    const sortSeg=split?`<div class="seg" role="group" aria-label="Rank by">${[["total","Whole day"],["peak","Peak hours"],["off","Off-peak"]].map(([v,l])=>`<button type="button" data-act="dsort" data-v="${v}" class="${st.sort===v?"on":""}">${l}</button>`).join("")}</div>`:"";
+    return wrap(`<div class="facts"><span>Stations <b>${list.length}</b></span><span>Passengers <b>${fmt(T)}</b></span>${split?`<span>Peak <b>${fmt(TP)}</b> (${pct(TP/T*100,1)})</span><span>Off-peak <b>${fmt(TO)}</b> (${pct(TO/T*100,1)})</span>`:""}</div>
+      <div class="kh"><p class="note" style="margin:0">Ranked from highest to lowest${split?" by "+({total:"whole-day",peak:"peak-hour",off:"off-peak"})[st.sort]+" passengers. Peak hours: "+esc(S.peak):""}.</p>${sortSeg}</div>
+      <div class="tw scrolly"><table class="list rank"><thead><tr><th class="n">#</th><th>Station</th><th></th>${split?'<th class="n">Peak</th><th class="n">Off-peak</th>':""}<th class="n">Whole day</th><th class="n">Share</th></tr></thead><tbody>
+      ${list.map((e,i)=>`<tr${i===0?' class="top"':i===list.length-1&&list.length>2?' class="low"':""}><td class="n">${i+1}</td><td>${esc(e.g)}</td><td>${rankBar(e[key],max)}</td>${split?`<td class="n">${fmt(e.p)}</td><td class="n">${fmt(e.o)}</td>`:""}<td class="n">${fmt(e.v)}</td><td class="n">${pct(e.v/T*100,1)}</td></tr>`).join("")}</tbody></table></div>
+      ${missingNote(days,withD,"ridership")}
+      ${n>1?`<h3 class="sub">Day by day</h3>`+dayRows(split?["Peak","Off-peak","Whole day"]:["Ridership"],r=>{const d=r.src&&r.src.rid&&r.src.rid.peakSplit?r.src.rid.detail:null;return split?[d?fmt(sum(d.map(x=>x[2]))):"—",d?fmt(sum(d.map(x=>x[3]))):"—",fmt(r.rid)]:[fmt(r.rid)]},split?[fmt(TP),fmt(TO),fmt(sum(days.map(r=>r.rid)))]:[fmt(sum(days.map(r=>r.rid)))]):""}`)}
+  if(k==="km"||k==="kmBus"||k==="cng"){
+    const K=mergeDetail(days,"km"),C=mergeDetail(days,"cng"),isC=k==="cng",main=isC?C:K;
+    const typed=isC?days.filter(r=>r.cng):days;
+    const daily=isC?dayRows(["CNG (kg)","Kilometres","Km per kg","Morning planned","Afternoon dispatched","Buses counted","Kg per bus","Km per bus"],(r,x)=>[fmt(r.cng,1),fmt(r.km),r.cng?fmt(r.km/r.cng,2):"—",fmt(x.plan),fmt(x.e),fmt(x.cngBuses),fmt(x.cngPerBus,1),fmt(x.kmPerCngBus,1)],[fmt(sum(typed.map(r=>r.cng)),1),fmt(sum(days.map(r=>r.km))),"",fmt(sum(X.map(x=>x.plan))),fmt(sum(X.map(x=>x.e))),fmt(sum(X.map(x=>x.cngBuses))),"",""])
+      :dayRows(["Kilometres","Buses dispatched","Km per bus"],(r,x)=>[fmt(r.km),fmt(x.m),fmt(x.kmBus,1)],[fmt(sum(days.map(r=>r.km))),fmt(sum(X.map(x=>x.m))),""]);
+    if(!main.withD)return wrap(`<p>No per-bus figures yet for ${esc(label)}. In the daily entry, choose <b>Upload file</b> under ${isC?"CNG":"Kilometres"} and use a file with a bus column and ${isC?"CNG in kg":"kilometres"}.</p>`+daily);
+    const kmBy={},cgBy={};K.list.forEach(e=>kmBy[e.g]=e);C.list.forEach(e=>cgBy[e.g]=e);
+    const list=main.list.sort((a,b)=>b.v-a.v),max=list[0].v,T=sum(list.map(e=>e.v));
+    const avg=T/list.length;
+    const extra=isC?'<th class="n">Km</th><th class="n">Km per kg</th>':(C.withD?'<th class="n">CNG (kg)</th><th class="n">Km per kg</th>':"");
+    const ex=e=>{if(isC){const m=kmBy[e.g];return `<td class="n">${m?fmt(m.v):"—"}</td><td class="n">${m&&e.v?fmt(m.v/e.v,2):"—"}</td>`}if(!C.withD)return "";const c=cgBy[e.g];return `<td class="n">${c?fmt(c.v,1):"—"}</td><td class="n">${c&&c.v?fmt(e.v/c.v,2):"—"}</td>`};
+    const u=isC?" kg":" km";
+    return wrap(`<div class="facts"><span>Buses <b>${list.length}</b></span><span>Total <b>${fmt(T,isC?1:0)}${u}</b></span><span>Average per bus <b>${fmt(avg,1)}${u}</b></span>${n>1?`<span>Days <b>${n}</b></span>`:""}</div>
+      <p class="note" style="margin:0">${isC?"Buses ranked from highest to lowest CNG used":"Buses ranked from most to fewest kilometres"}${n>1?" over "+dd:""}. The lowest ${isC?"users":"performers"} are at the bottom.</p>
+      <div class="tw scrolly"><table class="list rank"><thead><tr><th class="n">#</th><th>Bus</th><th></th><th class="n">${isC?"CNG (kg)":"Km"}</th>${n>1?'<th class="n">Days</th><th class="n">Per day</th>':""}${extra}</tr></thead><tbody>
+      ${list.map((e,i)=>`<tr${i===0?' class="top"':i===list.length-1&&list.length>2?' class="low"':""}><td class="n">${i+1}</td><td>${esc(e.g)}</td><td>${rankBar(e.v,max)}</td><td class="n">${fmt(e.v,isC?1:0)}</td>${n>1?`<td class="n">${e.n}</td><td class="n">${fmt(e.v/e.n,1)}</td>`:""}${ex(e)}</tr>`).join("")}</tbody></table></div>
+      ${missingNote(days,main.withD,isC?"CNG":"kilometres")}<h3 class="sub">Day by day</h3>${daily}`)}
+  if(k==="punct"){const M=sum(X.map(x=>x.m)),L=sum(days.map(r=>r.late)),E=sum(days.map(r=>r.early));
+    return wrap(`<div class="facts"><span>Morning dispatch <b>${fmt(M)}</b></span><span>On time <b>${fmt(M-L-E)}</b></span><span>Late <b>${fmt(L)}</b></span><span>Early <b>${fmt(E)}</b></span></div>`+
+      dayRows(["Dispatched","On time","Late","Early","Punctuality"],(r,x)=>[fmt(x.m),fmt(x.onTime),fmt(r.late),fmt(r.early),pct(x.punct,1)],[fmt(M),fmt(M-L-E),fmt(L),fmt(E),pct(M?(M-L-E)/M*100:null,1)]))}
+  if(k==="fa")return wrap(`<p class="note" style="margin:0">Planned fleet: ${S.fleet} buses.</p>`+dayRows(["Available","Under maintenance","Used","Availability"],(r,x)=>[fmt(r.avail),fmt(x.maint),fmt(r.used),pct(x.fa,1)],[fmt(sum(days.map(r=>r.avail))/n,1)+" avg",fmt(sum(X.map(x=>x.maint))/n,1)+" avg",fmt(sum(days.map(r=>r.used))/n,1)+" avg",pct(sum(X.map(x=>x.fa))/n,1)]));
+  if(k==="lf"){const R=sum(days.map(r=>r.rid)),M=sum(X.map(x=>x.m));
+    return wrap(`<p class="note" style="margin:0">Load factor is ridership divided by buses dispatched in the morning.</p>`+dayRows(["Ridership","Buses dispatched","Load factor"],(r,x)=>[fmt(r.rid),fmt(x.m),fmt(x.lf)],[fmt(R),fmt(M),fmt(R/M)]))}
+  if(k==="lic"){const L=LIC.list||[];
+    return wrap(`<div class="facts"><span>Drivers <b>${fmt(LIC.total)}</b></span><span>Expired <b>${fmt(LIC.expired)}</b></span><span>Expiring within a month <b>${fmt(LIC.soon)}</b></span></div><p class="note">Source: ${esc(LIC.source)}</p>`+
+      (L.length?`<div class="tw scrolly"><table class="list"><thead><tr><th>Driver</th><th>Licence no.</th><th>Expiry date</th><th>Status</th></tr></thead><tbody>${L.map(d=>`<tr${d.days<0?' class="low"':""}><td>${esc(d.name)}</td><td>${esc(d.no)}</td><td>${d.exp}</td><td>${d.days<0?"Expired "+(-d.days)+" days ago":"Expires in "+d.days+" days"}</td></tr>`).join("")}</tbody></table></div>`:`<p>No expired or soon-to-expire licences. Upload the licence register in the daily entry to check.</p>`))}
+  return "";
 }
 function dispatchCard(days,X,n,dd){
   const rt=ROUTES.map(r=>{const rows=days.map(d=>d.routes.find(x=>x.code===r.code)||{plan:0,m:0,e:0});return {code:r.code,name:r.name,plan:sum(rows.map(x=>x.plan)),m:sum(rows.map(x=>x.m)),e:sum(rows.map(x=>x.e))}});
@@ -265,7 +365,7 @@ function driverCard(days,X,n,dd){
     <div class="tw"><table class="list"><thead><tr><th>Status</th><th class="n">${n>1?"Avg per day":"Drivers"}</th><th class="n">Share</th></tr></thead><tbody>
       ${cats.map(c=>`<tr><td><span class="dot" style="--c:${c[2]}"></span>${c[0]}</td><td class="n">${f1(c[1])}</td><td class="n">${pct(c[1]/tot*100,1)}</td></tr>`).join("")}
       <tr><td><b>Total operation drivers</b></td><td class="n"><b>${f1(tot)}</b></td><td class="n"></td></tr></tbody></table></div>
-    <div class="facts" style="margin-top:10px"><span>Reserve <b>${f1(res)}</b></span><span>Relief <b>${f1(rel)}</b></span><span>Special tasks on duty <b>${f1(spOn)}</b>, off <b>${f1(spOff)}</b></span><span>Driver pool <b>${S.pool}</b></span></div>
+    <div class="facts" style="margin-top:10px"><span>Reserve <b>${f1(res)}</b></span><span>Relief <b>${f1(rel)}</b></span><span>Special tasks on duty <b>${f1(spOn)}</b>, off <b>${f1(spOff)}</b></span><span>Driver pool <b>${S.pool}</b></span><span>Required, 2 per bus dispatched <b>${f1(sum(X.map(x=>x.need))/n)}</b></span><span>${sum(X.map(x=>x.gap))<0?"Shortage":"Spare"} <b style="color:${sum(X.map(x=>x.gap))<0?"var(--bad)":"inherit"}">${sgn(+f1(sum(X.map(x=>x.gap))/n).replace(/,/g,""))}</b>${n>1?" per day":""}</span></div>
     <p class="note" style="margin-top:8px">${n>1?"Daily averages over "+dd+".":"Morning and evening shifts combined."} Operational counts drivers who attended, including reserve and relief.</p></div>`;
 }
 
@@ -276,7 +376,7 @@ function vOverview(){
   const cm=last.date.slice(0,7),missing=[];for(let d=1;d<=+last.date.slice(8);d++){const s=cm+"-"+String(d).padStart(2,"0");if(!recs.find(r=>r.date===s))missing.push(s)}
   const rows=recs.slice().reverse().map(r=>{const y=derive(r);return `<tr><td>${dmy(r.date)}<div class="note">${dayName(r.date)}</div></td><td>${esc(r.dispatcher)}</td><td class="n">${fmt(y.m)}/${fmt(y.plan)}</td><td class="n">${fmt(r.rid)}</td><td>${statusPill(r.status)}</td><td style="text-align:right;white-space:nowrap">${r.status==="submitted"&&isHead()?`<button class="btn sm pri" data-act="approve-day" data-v="${r.date}">Approve</button> `:""}<button class="btn sm" data-act="open-day" data-v="${r.date}">Open</button></td></tr>`}).join("");
   const wk=weekKeys().map(k=>{const t=weekAgg(k),[a,b]=weekRange(k),need=+b.slice(-2)-+a.slice(-2)+1;return `<tr><td>${weekLabel(k)}</td><td class="n">${t.days.length}/${need}</td><td>${statusPill(WEEK_STATUS[k]||"draft")}</td><td style="text-align:right"><button class="btn sm" data-act="open-week" data-v="${k}">Open</button></td></tr>`}).join("");
-  return `<div class="bar"><h1>Overview</h1><button class="btn pri" onclick="location.hash='entry'">New daily entry</button></div>
+  return `<div class="bar"><h1>Overview</h1><button class="btn" onclick="location.hash='import'">Import reports</button><button class="btn pri" onclick="location.hash='entry'">New daily entry</button></div>
   ${kpiPanel(recs)}
   <div class="grid2">
     <div class="card"><h2>Daily reports from dispatchers${pending?` <span class="pill submitted" style="margin-left:6px">${pending} to approve</span>`:""}</h2><div class="tw"><table class="list"><thead><tr><th>Date</th><th>Submitted by</th><th class="n">Dispatched</th><th class="n">Ridership</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -285,14 +385,15 @@ function vOverview(){
       <div class="card"><h2>Weekly reviews</h2><div class="tw"><table class="list"><thead><tr><th>Week</th><th class="n">Days in</th><th>Status</th><th></th></tr></thead><tbody>${wk}</tbody></table></div></div>
       <div class="card"><h2>Monthly reports</h2><div class="tw"><table class="list"><tbody>
         ${monthKeys().reverse().map(m=>`<tr><td>${monthLabel(m)}</td><td>${statusPill(MONTH_STATUS[m]||"draft")}</td><td style="text-align:right"><button class="btn sm" data-act="open-month" data-v="${m}">Open</button></td></tr>`).join("")}</tbody></table></div></div>
-      <div class="card"><h2>Reference settings</h2><div class="fgrid" style="grid-template-columns:1fr 1fr">
+      <div class="card"><h2>Reference settings</h2><div class="fgrid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
         <label for="setFleet">Planned fleet (buses)<input id="setFleet" type="number" value="${S.fleet}" ${isAdmin()?"":"disabled"}></label>
         <label for="setPool">Driver pool<input id="setPool" type="number" value="${S.pool}" ${isAdmin()?"":"disabled"}></label>
         <label for="setCompany" style="grid-column:1/-1">Company name<input id="setCompany" type="text" value="${esc(S.company)}" ${isAdmin()?"":"disabled"}></label>
         <label for="setHead">Report signed by<input id="setHead" type="text" value="${esc(S.head)}" ${isAdmin()?"":"disabled"}></label>
         <label for="setHeadTitle">Title<input id="setHeadTitle" type="text" value="${esc(S.headTitle)}" ${isAdmin()?"":"disabled"}></label>
+        <label for="setPeak" style="grid-column:1/-1">Peak hours (for station ridership)<input id="setPeak" type="text" value="${esc(S.peak)}" ${isAdmin()?"":"disabled"}></label>
         <p class="note" style="margin-top:10px">Routes: ${ROUTES.map(r=>r.code+" "+r.name).join(", ")}.</p>
-        ${isAdmin()?"":'<p class="note" style="margin-top:6px">Only an admin can change these.</p>'}</div>
+        </div>
     </div>
   </div>`;
 }
@@ -304,7 +405,7 @@ function vDaily(){
   const drow=(lab,a,b,cls="")=>`<tr class="${cls}"><td colspan="3">${lab}</td><td class="n">${fmt(a)}</td><td class="n">${fmt(b)}</td><td class="n">${fmt(a+b)}</td></tr>`;
   const autoConc=`The operational performance for ${longDate(r.date)} shows ${pct(x.dispatchPct,0)} bus dispatch efficiency (${x.m} out of ${x.plan} planned route dispatches across the Mbagala corridors) and an operational fleet reliability of ${pct(x.fa)} (${r.avail} out of ${S.fleet} buses active). The fleet covered ${fmt(r.km)} kilometres while transporting ${fmt(r.rid)} passengers, at ${fmt(x.lf)} passengers per bus and an average daily coverage of ${fmt(x.kmBus)} km per bus.`;
   return `<div class="bar"><h1>Daily report</h1><select id="selDate" aria-label="Report date">${opts}</select>${statusPill(r.status)}
-    ${r.status==="submitted"&&isHead()?`<button class="btn pri" data-act="approve-day" data-v="${r.date}">Approve</button>`:""}<button class="btn" data-act="export">Export to Word</button></div>
+    ${r.status==="submitted"&&isHead()?`<button class="btn pri" data-act="approve-day" data-v="${r.date}">Approve</button>`:""}<button class="btn" data-act="edit-day" data-v="${r.date}">Edit</button><button class="btn" data-act="export">Export to Word</button>${canShareFiles()?'<button class="btn pri" data-act="share">Share</button>':""}<button class="btn sm" data-act="del-day" data-v="${r.date}">Delete</button></div>
   <article class="sheet">
     ${letterhead("daily",`Submitted by ${esc(r.dispatcher)}<br>${dayName(r.date)}, ${dmy(r.date)}`)}
     <h2 class="title">Operational Performance Overview</h2>
@@ -321,7 +422,7 @@ function vDaily(){
       <div class="tw"><table><thead><tr><th>Morning buses</th><th class="n">On time</th><th class="n">Late</th><th class="n">Early</th><th class="n">Punctuality %</th></tr></thead><tbody><tr><td>${x.m}</td><td class="n">${x.onTime}</td><td class="n">${r.late}</td><td class="n">${r.early}</td><td class="n"><b>${pct(x.punct)}</b></td></tr></tbody></table></div>
       <h4>IV. Operational buses</h4>
       <div class="tw"><table><thead><tr><th>Date</th><th class="n">Operational buses</th><th class="n">Reliability</th><th class="n">Under maintenance</th><th class="n">Percentage reliability</th></tr></thead><tbody><tr><td>${dmy(r.date)}</td><td class="n">${S.fleet}</td><td class="n">${r.avail}</td><td class="n">${x.maint}</td><td class="n"><b>${pct(x.fa)}</b></td></tr></tbody></table></div>
-      <h4>V. Kilometres</h4>${srcNote(r,"km")}${srcNote(r,"cng")}
+      <h4>V. Kilometres</h4>${srcNote(r,"km")}${srcNote(r,"cng")}${r.cng?`<p class="srcnote">CNG per bus: ${fmt(x.cngPerBus,1)} kg and ${fmt(x.kmPerCngBus,1)} km, counting ${x.plan} buses planned for the morning plus ${x.e} buses dispatched in the afternoon (${x.cngBuses}).</p>`:""}
       <div class="tw"><table><thead><tr><th>Date</th><th class="n">Kilometres</th>${r.cng?'<th class="n">CNG (kg)</th><th class="n">Km per kg</th>':""}</tr></thead><tbody><tr><td>${dmy(r.date)}</td><td class="n"><b>${fmt(r.km)}</b></td>${r.cng?`<td class="n">${fmt(r.cng)}</td><td class="n">${fmt(x.cngRatio,2)}</td>`:""}</tr></tbody></table></div>
       <p>Passengers travelled per kilometre: <b class="v">${fmt(x.paxKm,1)}</b>, with a load factor of <b class="v">${fmt(x.lf)}</b> passengers per bus. The average was <b class="v">${fmt(x.kmDriver)}</b> km per driver and <b class="v">${fmt(x.kmBus)}</b> km per bus, and <b class="v">${r.used}</b> buses were used throughout the day.</p>
       <h4>VI. Safety performance (HSE)</h4>
@@ -336,6 +437,8 @@ function vDaily(){
         <tr class="tot"><td colspan="2">Total drivers on duty</td><td class="n">${x.plan}</td><td class="n">${x.m}</td><td class="n">${x.e}</td><td class="n">${x.shifts}</td></tr>
         ${drow("Reserve drivers",d.reserve[0],d.reserve[1])}${drow("Relief drivers",d.relief[0],d.relief[1])}
         <tr class="tot"><td colspan="3">Total drivers attended</td><td class="n">${x.attM}</td><td class="n">${x.attE}</td><td class="n">${x.att}</td></tr>
+        <tr><td colspan="3">Drivers required (a pair per bus dispatched)</td><td class="n">${x.m}</td><td class="n">${x.m}</td><td class="n">${x.need}</td></tr>
+        <tr class="${x.gap<0?"short":""}"><td colspan="3">${x.gap<0?"Driver shortage":"Spare drivers"} (attended minus required)</td><td class="n">${sgn(x.gapM)}</td><td class="n">${sgn(x.gapE)}</td><td class="n"><b>${sgn(x.gap)}</b></td></tr>
         ${drow("Drivers day off",d.dayoff[0],d.dayoff[1])}${drow("Sick",d.sick[0],d.sick[1])}${drow("Emergency",d.emergency[0],d.emergency[1])}${drow("Annual leave",d.leave[0],d.leave[1])}${drow("Absent",d.absent[0],d.absent[1])}
         <tr class="tot"><td colspan="3">Total unavailable drivers</td><td class="n">${x.unM}</td><td class="n">${x.unE}</td><td class="n">${x.un}</td></tr>
         <tr class="tot"><td colspan="3">Total operation drivers</td><td class="n">${x.opM}</td><td class="n">${x.opE}</td><td class="n">${x.op}</td></tr>
@@ -483,19 +586,20 @@ function vMonthly(){
 
 /* ---------- Dispatcher entry form ---------- */
 function vEntry(){
-  const base=entryBase();
-  const nd=todayStr();
+  const ed=st.edit&&RECORDS.find(r=>r.date===st.edit);if(!ed)st.edit=null;
+  const base=ed?JSON.parse(JSON.stringify(ed)):entryBase();
+  const nd=ed?ed.date:todayStr(),src=ed&&ed.src||{};
   const n=(id,v,lab)=>`<label for="${id}">${lab}<input id="${id}" type="number" min="0" value="${v}"></label>`;
   const pair=(k,lab)=>`<tr><td>${lab}</td><td><input id="d-${k}-0" type="number" min="0" value="${base.d[k][0]}" aria-label="${lab} morning"></td><td><input id="d-${k}-1" type="number" min="0" value="${base.d[k][1]}" aria-label="${lab} evening"></td></tr>`;
-  return `<div class="bar"><h1>New daily entry</h1><span class="note">${base.fromDate?"Planned dispatch and the plan are copied from "+dmy(base.fromDate)+". Check every figure.":""}</span></div>
+  return `<div class="bar"><h1>${ed?"Edit daily report · "+dmy(ed.date):"New daily entry"}</h1>${ed?`<button type="button" class="btn" data-act="cancel-edit">Cancel</button>`:""}<span class="note">${ed?"Change any figure or upload a new file, then save. The saved report is replaced.":base.fromDate?"Planned dispatch and the plan are copied from "+dmy(base.fromDate)+". Check every figure.":""}</span></div>
   <form class="form" id="entryForm" novalidate>
     <div class="fsec">
       <div class="card"><h2>Day and dispatcher</h2><div class="fgrid">
-        <label for="f-date">Report date<input id="f-date" type="date" value="${nd}"></label>
-        <label for="f-disp">Submitted by<input id="f-disp" type="text" value="${esc(ME.full_name||ME.email)}" readonly></label></div></div>
+        <label for="f-date">Report date<input id="f-date" type="date" value="${nd}" ${ed?"readonly":""}></label>
+        <label for="f-disp">Your name<input id="f-disp" type="text" value="${esc(ed?ed.dispatcher:ME.full_name)}" placeholder="Name shown on the report" autocomplete="name"></label></div></div>
       <div class="card"><h2>Ridership, distance and fuel</h2>
         <p class="note" style="margin:-4px 0 12px">Type a total, or switch to <b>Upload file</b> and attach the day's export (Excel or CSV). The app adds it up and breaks it down for the report.</p>
-        <div class="ups">${up("rid","Ridership",base.rid)}${up("km","Kilometres",base.km)}${up("cng","CNG consumed (kg)","")}</div></div>
+        <div class="ups">${up("rid","Ridership",base.rid,src.rid)}${up("km","Kilometres",base.km,src.km)}${up("cng","CNG consumed (kg)",ed&&ed.cng?ed.cng:"",src.cng)}</div></div>
       <div class="card"><h2>Fleet</h2><div class="fgrid">${n("f-avail",base.avail,"Buses available (reliability)")}${n("f-used",base.used,"Buses used")}</div></div>
       <div class="card"><h2>Licence compliance</h2>
         <div class="up" data-k="lic"><div class="uphead"><span>Driver licence register</span>${seg("lic","file")}</div>
@@ -505,7 +609,7 @@ function vEntry(){
           <div class="upres" id="res-lic">${licSummary()}</div></div></div>
       <div class="card"><h2>Bus dispatch by route</h2><div class="tw"><table class="mt"><thead><tr><th>Route</th><th class="n">Planned</th><th class="n">Morning</th><th class="n">Evening</th></tr></thead><tbody>
         ${base.routes.map((r,i)=>`<tr><td>${r.code} ${esc(r.name)}</td><td><input id="r${i}-p" type="number" min="0" value="${r.plan}" aria-label="${r.code} planned"></td><td><input id="r${i}-m" type="number" min="0" value="${r.m}" aria-label="${r.code} morning"></td><td><input id="r${i}-e" type="number" min="0" value="${r.e}" aria-label="${r.code} evening"></td></tr>`).join("")}</tbody></table></div>
-        <div class="fgrid" style="margin-top:12px">${n("f-late",0,"Late morning buses")}${n("f-early",0,"Early morning buses")}</div></div>
+        <div class="fgrid" style="margin-top:12px">${n("f-late",ed?ed.late:0,"Late morning buses")}${n("f-early",ed?ed.early:0,"Early morning buses")}</div></div>
       <div class="card"><h2>Driver availability</h2><div class="tw"><table class="mt"><thead><tr><th></th><th class="n">Morning</th><th class="n">Evening</th></tr></thead><tbody>
         ${pair("reserve","Reserve drivers")}${pair("relief","Relief drivers")}${pair("dayoff","Day off")}${pair("sick","Sick")}${pair("emergency","Emergency")}${pair("leave","Annual leave")}${pair("absent","Absent")}</tbody></table></div>
         <div class="fgrid" style="margin-top:12px">${n("f-women",base.women,"Women drivers")}${n("f-men",base.men,"Men drivers")}</div>
@@ -523,8 +627,9 @@ function vEntry(){
       <div class="card"><h2>Plan for the following day</h2><textarea id="f-plan" rows="4" aria-label="Plan, one item per line">${esc(base.plan.join("\n"))}</textarea></div>
     </div>
     <aside class="card calc" aria-live="polite"><h2>Calculated for you</h2><div id="calc"></div>
-      <button class="btn pri" type="submit" style="margin-top:14px">Submit daily report</button>
-      <p class="note" style="margin-top:8px">Goes to the Head of Dispatch for approval, then feeds the weekly and monthly reports.</p></aside>
+      <button class="btn pri" type="submit" style="margin-top:14px">${ed?"Save changes":"Save daily report"}</button>
+      <p class="uperr" id="saveMsg" role="alert" hidden></p>
+      <p class="note" style="margin-top:8px">Saves on this device. Then export it to Word and send it to the Head of Dispatch.</p></aside>
   </form>`;
 }
 function initEntry(){
@@ -539,6 +644,13 @@ function initEntry(){
   $("#offRows").addEventListener("change",e=>{if(e.target.classList.contains("offcat")||e.target.classList.contains("actcat")){const d=e.target.parentElement.querySelector(".offdesc,.actdesc");d.hidden=e.target.value!=="Other";if(!d.hidden)d.focus()}});
   $("#addInc").onclick=()=>addInc();$("#addCh").onclick=()=>addCh();
   UPSRC={};
+  const ed=st.edit&&RECORDS.find(r=>r.date===st.edit);
+  if(ed){UPSRC=JSON.parse(JSON.stringify(ed.src||{}));
+    (ed.offences||[]).forEach(o=>{const oc=/^Other: /.test(o.category),oa=/^Other: /.test(o.action);addOff({...o,category:oc?"Other":o.category,action:oa?"Other":o.action});const tr=$("#offRows").lastElementChild;
+      if(oc)tr.querySelector(".offdesc").value=o.category.slice(7).replace("(no description)","");if(oa)tr.querySelector(".actdesc").value=o.action.slice(7).replace("(no description)","")});
+    (ed.incidents||[]).forEach(i=>addInc(i));(ed.challenges||[]).forEach(c=>addCh(c));}
+  $("#f-date").addEventListener("change",e=>{if(st.edit)return;const ex=RECORDS.find(r=>r.date===e.target.value);
+    $("#dateWarn")&&$("#dateWarn").remove();if(ex)e.target.insertAdjacentHTML("afterend",`<p class="uperr" id="dateWarn">A report for this date is already saved. Saving will replace it. <a href="#entry" data-act="edit-day" data-v="${ex.date}">Edit that report instead</a></p>`)});
   $("#entryForm").addEventListener("click",e=>{
     const sb=e.target.closest(".seg button");
     if(sb){const box=sb.closest(".up"),k=box.dataset.k,mode=sb.dataset.mode;
@@ -550,20 +662,23 @@ function initEntry(){
   });
   $("#entryForm").addEventListener("change",e=>{const t=e.target;if(t.type!=="file"||!t.files[0])return;const k=t.id.slice(2),file=t.files[0];
     if(!window.XLSX){toast("The spreadsheet reader did not load. Check your connection and try again.");return}
-    const fr=new FileReader();fr.onload=()=>{try{const wb=XLSX.read(new Uint8Array(fr.result),{type:"array",cellDates:true});const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,blankrows:false});applyUpload(k,rows,file.name)}catch(err){$("#res-"+k).innerHTML=`<p class="uperr">Could not read ${esc(file.name)}. Save it as .xlsx or .csv and try again.</p>`}};fr.readAsArrayBuffer(file)});
+    const fr=new FileReader();fr.onload=()=>{try{const wb=XLSX.read(new Uint8Array(fr.result),{type:"array",cellDates:true});const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,blankrows:false});applyUpload(k,rows,file.name)}catch(err){$("#res-"+k).innerHTML=`<p class="uperr">Could not read ${esc(file.name)}. Save it as .xlsx or .csv and try again.</p>`}};fr.readAsArrayBuffer(file);t.value=""});
   $("#entryForm").addEventListener("click",e=>{if(e.target.classList.contains("rowdel")){e.target.closest("tr").remove();calc()}});
-  const f=$("#entryForm");f.addEventListener("input",calc);f.addEventListener("submit",e=>{e.preventDefault();
+  const f=$("#entryForm");f.addEventListener("input",calc);
+  const sm=$("#saveMsg"),toast=m=>{window.__t(m);if(sm){sm.textContent=m;sm.hidden=!/^(Choose|Add|Enter|Could)/.test(m)}};
+  f.addEventListener("submit",e=>{e.preventDefault();if(sm)sm.hidden=true;
     const r=read();if(!r.date){toast("Choose a report date first.");return}
     if(r.offences.some(o=>o.missingDesc)){toast("Add a description wherever Other is chosen before submitting.");const d=[...document.querySelectorAll(".offdesc,.actdesc")].find(i=>!i.hidden&&!i.value.trim());d&&d.focus();return}
     if(!r.rid||!r.km||!r.routes.some(t=>t.m)){toast("Enter ridership, kilometres and the morning dispatch before submitting.");return}
     const ex=RECORDS.find(o=>o.date===r.date);
-    if(ex&&ex.status==="approved"&&!isHead()){toast("The report for "+dmy(r.date)+" is already approved. Ask the Head of Dispatch to change it.");return}
+    const nm=$("#f-disp").value.trim();if(!nm){toast("Enter your name so it appears on the report.");$("#f-disp").focus();return}
+    r.dispatcher=nm;if(!st.edit){ME.full_name=nm;api.setMyName(nm)}
     r.offences.forEach(o=>delete o.missingDesc);
-    const btn=f.querySelector("button[type=submit]");btn.disabled=true;btn.textContent="Submitting…";
+    const btn=f.querySelector("button[type=submit]");btn.disabled=true;btn.textContent="Saving…";
     api.submitReport(r,ME,ex&&ex.status==="approved"?"approved":"submitted").then(saved=>{
       const i=RECORDS.findIndex(o=>o.date===saved.date);if(i>=0)RECORDS[i]=saved;else RECORDS.push(saved);
-      st.date=saved.date;st.week=weekKey(saved.date);toast("Daily report for "+dmy(saved.date)+" submitted");location.hash="daily"})
-    .catch(err=>{btn.disabled=false;btn.textContent="Submit daily report";toast("Could not submit: "+err.message)})});
+      st.edit=null;st.date=saved.date;st.week=weekKey(saved.date);toast("Saved. Use Export to Word or Share to send it.");location.hash="daily"})
+    .catch(err=>{btn.disabled=false;btn.textContent="Save daily report";toast("Could not save: "+err.message)})});
   calc();
 }
 function read(){
@@ -582,11 +697,11 @@ function read(){
 function calc(){
   const r=read();if(!r.km||!r.routes.some(t=>t.m)){$("#calc").innerHTML='<p class="note">Enter kilometres and dispatch to see the figures.</p>';return}
   const x=derive(r);const row=(l,v,bad)=>`<div class="row ${bad?"bad":""}"><span>${l}</span><b>${v}</b></div>`;
-  $("#calc").innerHTML=row("Dispatched / planned",x.m+" / "+x.plan,x.m<x.plan)+row("Dispatch rate",pct(x.dispatchPct,1),x.dispatchPct<100)+row("Punctuality",pct(x.punct))+row("Fleet availability",pct(x.fa))+row("Under maintenance",x.maint)+row("Passengers per km",fmt(x.paxKm,1))+row("Load factor",fmt(x.lf))+row("Km per bus",fmt(x.kmBus))+row("Km per driver",fmt(x.kmDriver))+row("Drivers attended",x.att)+row("Drivers unavailable",x.un)+row("Total drivers",x.totalDrivers)+row("Variation vs pool",x.variation,x.variation!==0);
+  $("#calc").innerHTML=row("Dispatched / planned",x.m+" / "+x.plan,x.m<x.plan)+row("Dispatch rate",pct(x.dispatchPct,1),x.dispatchPct<100)+row("Punctuality",pct(x.punct))+row("Fleet availability",pct(x.fa))+row("Under maintenance",x.maint)+row("Passengers per km",fmt(x.paxKm,1))+row("Load factor",fmt(x.lf))+row("Km per bus",fmt(x.kmBus))+row("Km per driver",fmt(x.kmDriver))+row("Drivers attended",x.att)+row("Drivers required (2 per bus)",x.need)+row(x.gap<0?"Driver shortage":"Spare drivers",sgn(x.gap),x.gap<0)+row("Drivers unavailable",x.un)+row("Total drivers",x.totalDrivers)+row("Variation vs pool",x.variation,x.variation!==0);
 }
 
 /* ---------- Word export ---------- */
-function exportWord(){
+function buildWord(){
   const sheet=document.querySelector(".sheet");if(!sheet){toast("Open a daily, weekly or monthly report to export it.");return}
   const c=sheet.cloneNode(true);
   c.querySelectorAll(".chart,.tw:has(.chart),.stack,.edhint,.guess,.legend").forEach(n=>n.remove());
@@ -594,16 +709,18 @@ function exportWord(){
   c.querySelectorAll("a").forEach(n=>n.replaceWith(document.createTextNode(n.textContent)));
   const view=location.hash.slice(1);
   const name=view==="daily"?"Daily Report "+dmy(st.date).replace(/\//g,"-"):view==="weekly"?"Weekly Dispatch Review "+weekRange(st.week).map(x=>dmy(x).replace(/\//g,"-")).join(" to "):"Monthly Report "+monthLabel(st.month);
-  const css=`body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#000}h2{font-size:15pt;text-align:center;text-transform:uppercase}h3{font-size:12pt;text-transform:uppercase;margin:14pt 0 6pt}h4{font-size:11pt;text-transform:uppercase;color:#0e5a4b;margin:10pt 0 4pt}table{border-collapse:collapse;width:100%;margin:4pt 0}th,td{border:1px solid #777;padding:3pt 5pt;font-size:10pt;vertical-align:top}th{background:#dcebe6;text-transform:uppercase;font-size:9pt}td.n,th.n{text-align:right}tr.tot td{font-weight:bold;background:#eef2f1}.lh{border-bottom:2pt solid #0e5a4b;padding-bottom:6pt}.co{font-size:14pt;font-weight:bold;color:#0e5a4b;text-transform:uppercase}.co small{display:block;font-size:9pt;color:#555;text-transform:none;font-weight:normal}.meta{font-size:9pt;color:#555}.facts span{margin-right:14pt}.note,.srcnote{font-size:9pt;color:#555}.sign b{text-transform:uppercase}`;
-  const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${esc(name)}</title><style>${css}</style></head><body>${c.innerHTML}</body></html>`;
-  let blob,file;
-  try{blob=window.htmlDocx.asBlob(`<!DOCTYPE html>${html}`,{orientation:"portrait",margins:{top:1000,bottom:1000,left:1100,right:1100}});file=name+".docx"}
-  catch(e){blob=new Blob(["\ufeff",html],{type:"application/msword"});file=name+".doc"}
-  const local=()=>{const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=file;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);toast("Downloading "+file)};
-  if(DL&&file.endsWith(".docx")){DL.save({filename:file,data:blob}).then(()=>toast("Saved "+file)).catch(e=>toast(e&&e.code==="declined"?"Export cancelled.":"This view can't save files. Open the app file in your browser to export."));return}
-  local();
+  const css=`body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#000}h2{font-size:15pt;text-align:center;text-transform:uppercase}h3{font-size:12pt;text-transform:uppercase;margin:14pt 0 6pt}h4{font-size:11pt;text-transform:uppercase;color:#be0b12;margin:10pt 0 4pt}table{border-collapse:collapse;width:100%;margin:4pt 0}th,td{border:1px solid #777;padding:3pt 5pt;font-size:10pt;vertical-align:top}th{background:#fbe5e6;text-transform:uppercase;font-size:9pt}td.n,th.n{text-align:right}tr.tot td{font-weight:bold;background:#eef2f1}.lh{border-bottom:2pt solid #be0b12;padding-bottom:6pt}.lhlogo{width:150pt}.co{font-size:14pt;font-weight:bold;color:#be0b12;text-transform:uppercase}.co small{display:block;font-size:9pt;color:#555;text-transform:none;font-weight:normal}.meta{font-size:9pt;color:#555}.facts span{margin-right:14pt}.note,.srcnote{font-size:9pt;color:#555}.sign b{text-transform:uppercase}`;
+  const rec=view==="daily"?RECORDS.find(o=>o.date===st.date):null;
+  const embed=rec?`<!--DRA-DATA:${btoa(unescape(encodeURIComponent(JSON.stringify({app:"dispatch-report-app",v:1,report:rec,notes:{["d-"+rec.date+"-conclusion"]:NOTES["d-"+rec.date+"-conclusion"]}}))))}:DRA-DATA-->`:"";
+  const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${esc(name)}</title><style>${css}</style></head><body>${c.innerHTML}${embed}</body></html>`;
+  return {blob:window.htmlDocx.asBlob(`<!DOCTYPE html>${html}`,{orientation:"portrait",margins:{top:1000,bottom:1000,left:1100,right:1100}}),file:name+".docx"};
 }
-let DL=null;if(window.claude&&window.claude.use){window.claude.use("downloads").then(d=>{DL=d}).catch(()=>{})}
+function exportWord(){const w=buildWord();if(!w)return;downloadBlob(w.blob,w.file);toast("Saved "+w.file+" to your downloads")}
+function downloadBlob(blob,file){const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=file;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000)}
+function canShareFiles(){try{return !!(navigator.canShare&&navigator.canShare({files:[new File(["x"],"x.docx",{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"})]}))}catch(e){return false}}
+function shareWord(){const w=buildWord();if(!w)return;const f=new File([w.blob],w.file,{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
+  navigator.share({files:[f],title:w.file}).catch(e=>{if(e&&e.name!=="AbortError"){downloadBlob(w.blob,w.file);toast("Sharing isn't available here, so the file was saved to your downloads instead.")}})}
+function saveBackup(){downloadBlob(new Blob([api.backup()],{type:"application/json"}),"Dispatch Reports backup "+todayStr()+".json");toast("Backup saved to your downloads")}
 
 
 /* ---------- Sign-in, people and start-up ---------- */
@@ -621,29 +738,67 @@ function entryBase(){
   blank.women=last.women;blank.men=last.men;
   return blank;
 }
-function vLogin(){return `<div class="login card"><h1>Dispatch Reports</h1><p class="note">Sign in with the email and password your admin gave you.</p>
-  <form id="loginForm" class="fsec" novalidate><label class="fl" for="li-email">Email<input id="li-email" type="email" autocomplete="username" required></label>
-  <label class="fl" for="li-pass">Password<input id="li-pass" type="password" autocomplete="current-password" required></label>
-  <button class="btn pri" type="submit">Sign in</button><p class="uperr" id="li-err" hidden></p></form>
-  <p class="note">Forgot your password? Ask your admin to reset it.</p></div>`}
-document.addEventListener("submit",e=>{if(e.target.id!=="loginForm")return;e.preventDefault();
-  const btn=e.target.querySelector("button");btn.disabled=true;btn.textContent="Signing in…";
-  api.signIn($("#li-email").value.trim(),$("#li-pass").value).then(()=>boot()).catch(err=>{btn.disabled=false;btn.textContent="Sign in";const el=$("#li-err");el.hidden=false;el.textContent=/invalid/i.test(err.message)?"That email and password don't match. Check them and try again.":err.message})});
-let PEOPLE=[];
-function vPeople(){return `<div class="bar"><h1>People</h1></div>
-  <div class="card"><h2>Who can use the app</h2><p class="note" style="margin-bottom:10px">Add people in Supabase under Authentication → Users → Add user. They appear here as dispatchers; change their role below.</p>
-  <div class="tw"><table class="list"><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody id="peopleRows"><tr><td colspan="3" class="note">Loading…</td></tr></tbody></table></div></div>`}
-function initPeople(){api.people().then(ps=>{PEOPLE=ps;$("#peopleRows").innerHTML=ps.map(p=>`<tr><td>${esc(p.full_name)}</td><td>${esc(p.email)}</td><td><select data-person="${p.id}" aria-label="Role for ${esc(p.full_name)}" ${p.id===ME.id?"disabled":""}>${[["dispatcher","Dispatcher"],["head","Head of Dispatch"],["admin","Admin"]].map(([v,l])=>`<option value="${v}" ${p.role===v?"selected":""}>${l}</option>`).join("")}</select></td></tr>`).join("")}).catch(err=>{$("#peopleRows").innerHTML=`<tr><td colspan="3" class="uperr">Could not load people: ${esc(err.message)}</td></tr>`})}
-document.addEventListener("change",e=>{const id=e.target.dataset&&e.target.dataset.person;if(!id)return;api.setRole(id,e.target.value).then(()=>toast("Role updated")).catch(err=>toast("Could not change the role: "+err.message))});
 async function boot(){
   $("#view").innerHTML='<p class="note">Loading…</p>';
   try{
     ME=await api.me();
-    if(ME){const all=await api.loadAll();RECORDS=all.records;Object.assign(NOTES,all.notes);Object.assign(WEEK_STATUS,all.weekStatus);Object.assign(MONTH_STATUS,all.monthStatus);
+    {const all=await api.loadAll();RECORDS=all.records;Object.assign(NOTES,all.notes);Object.assign(WEEK_STATUS,all.weekStatus);Object.assign(MONTH_STATUS,all.monthStatus);
       if(all.licence)LIC=all.licence;if(all.settings){const {routes,...rest}=all.settings;Object.assign(S,rest);if(routes&&routes.length)ROUTES=routes}}
-  }catch(err){$("#view").innerHTML=`<div class="card"><h2>Could not reach the database</h2><p>${esc(err.message)}</p><p class="note">Check your internet connection and reload the page.</p></div>`;return}
+  }catch(err){$("#view").innerHTML=`<div class="card"><h2>Could not open the saved reports</h2><p>${esc(err.message)}</p></div>`;return}
   $("#coName").textContent=S.company;
+  $("#brandLogo").src=LOGO;$("#navMark").src=MARK;$("#favicon").href=MARK;
+  if(!storageOK)document.querySelector("main").insertAdjacentHTML("afterbegin",`<div class="warnbar" role="alert"><b>Reports can't be kept here.</b> This window blocks saving, which happens when the file is opened inside a preview or a private window. You can still fill in and export a report, but it is lost when you close this. To keep reports, download the file and open it in Chrome, Edge or Safari.</div>`);
   route();
 }
+
+/* ---------- Install on the home screen (when served from a website) ---------- */
+let installEvt=null;
+if(location.protocol.startsWith("http")&&"serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvt=e;const b=$("#installBtn");if(b)b.hidden=false});
+window.addEventListener("appinstalled",()=>{installEvt=null;const b=$("#installBtn");if(b)b.hidden=true;toast("Installed. Open Dispatch from your home screen.")});
+document.addEventListener("click",e=>{if(e.target.id!=="installBtn"||!installEvt)return;installEvt.prompt();installEvt.userChoice.finally(()=>{installEvt=null;e.target.hidden=true})});
+const standalone=()=>matchMedia("(display-mode: standalone)").matches||navigator.standalone;
+function installHelp(){if(standalone())return "";
+  const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
+  if(!location.protocol.startsWith("http"))return `<div class="card"><h2>Put the app on your home screen</h2><p class="note">This copy was opened as a file, so it can't be installed. Open the app's web address in Chrome or Safari to install it.</p></div>`;
+  return `<div class="card"><h2>Put the app on your home screen</h2><p class="note">${ios?"In Safari, tap the Share button, then <b>Add to Home Screen</b>.":"Tap <b>Install app</b> in the menu, or open the browser menu (⋮) and choose <b>Install app</b> or <b>Add to Home screen</b>."} After that it opens like any other app and works without internet.</p></div>`}
+
+/* ---------- Import reports, backup ---------- */
+function reload(msg){api.loadAll().then(all=>{RECORDS=all.records;for(const k in NOTES)delete NOTES[k];Object.assign(NOTES,all.notes);if(msg)toast(msg);route()})}
+function vImport(){return `<div class="bar"><h1>Import reports</h1></div>
+  <div class="card"><h2>Add reports from your dispatchers</h2>
+    <p>Choose the Word files (.docx) exported from this app. You can pick many at once. Each one adds that day's report to this device.</p>
+    <label class="drop" id="dropZone" for="impFiles"><b>Choose files</b> or drop them here<input id="impFiles" type="file" multiple accept=".docx,.json" hidden></label>
+    <div id="impResult" class="upres" style="margin-top:12px"></div>
+    <p class="note" style="margin-top:10px">Only Word files exported from this app can be imported. If someone opens the file in Word and saves it again, ask them to export it again instead.</p></div>
+  ${installHelp()}<div class="card"><h2>Data on this device</h2>
+    <p class="note" style="margin-bottom:12px">${RECORDS.length} daily report${RECORDS.length===1?"":"s"} are saved in this browser. Save a backup now and then, especially before clearing the browser or changing phones.</p>
+    <div class="bar"><button class="btn" data-act="backup">Save a backup</button><label class="btn" for="restoreFile">Restore a backup<input id="restoreFile" type="file" accept=".json" hidden></label><button class="btn" data-act="clear">Delete all data on this device</button></div></div>`}
+function readDocxReport(buf){
+  const z=XLSX.CFB.read(new Uint8Array(buf),{type:"array"});
+  const i=z.FullPaths.findIndex(p=>/afchunk\.mht$/i.test(p));if(i<0)return null;
+  let t=new TextDecoder().decode(z.FileIndex[i].content).replace(/=\r?\n/g,"").replace(/=3D/g,"=");
+  const m=t.match(/DRA-DATA:([A-Za-z0-9+\/=]+):DRA-DATA/);if(!m)return null;
+  const j=JSON.parse(decodeURIComponent(escape(atob(m[1]))));return j&&j.app==="dispatch-report-app"?j:null}
+async function importFiles(files){
+  const out=[],bad=[],notes={};
+  for(const f of files){try{
+    if(/\.json$/i.test(f.name)){const j=JSON.parse(await f.text());if(j.app==="dispatch-report-app"&&j.data){bad.push(f.name+" is a backup. Use Restore a backup for it.")}else bad.push(f.name+" is not a report file.");continue}
+    const j=readDocxReport(await f.arrayBuffer());
+    if(!j){bad.push(f.name+" has no report data. It may be a weekly or monthly report, or it was re-saved in Word.");continue}
+    out.push(j.report);Object.assign(notes,j.notes||{});
+  }catch(e){bad.push(f.name+" could not be read.")}}
+  let res={added:0,replaced:0};
+  if(out.length){res=await api.importReports(out);for(const k in notes)if(notes[k])await api.saveNote(k,notes[k])}
+  const box=$("#impResult");
+  if(box)box.innerHTML=(out.length?`<div><b>${out.length}</b> report${out.length===1?"":"s"} imported (${res.added} new, ${res.replaced} replaced): ${out.map(r=>dmy(r.date)).join(", ")}</div>`:"")+bad.map(b=>`<p class="uperr">${esc(b)}</p>`).join("");
+  if(out.length)api.loadAll().then(all=>{RECORDS=all.records;Object.assign(NOTES,all.notes);toast(out.length+" report"+(out.length===1?"":"s")+" imported")});
+}
+document.addEventListener("change",e=>{const t=e.target;
+  if(t.id==="impFiles"&&t.files.length){importFiles([...t.files]);t.value=""}
+  if(t.id==="restoreFile"&&t.files[0]){t.files[0].text().then(x=>{api.restore(x);location.hash="overview";location.reload()}).catch(err=>toast("Could not restore: "+err.message));t.value=""}});
+document.addEventListener("dragover",e=>{if(e.target.closest&&e.target.closest("#dropZone")){e.preventDefault();e.target.closest("#dropZone").classList.add("over")}});
+document.addEventListener("dragleave",e=>{const z=e.target.closest&&e.target.closest("#dropZone");if(z)z.classList.remove("over")});
+document.addEventListener("drop",e=>{const z=e.target.closest&&e.target.closest("#dropZone");if(!z)return;e.preventDefault();z.classList.remove("over");importFiles([...e.dataTransfer.files])});
 
 boot();
