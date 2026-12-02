@@ -198,3 +198,10 @@ nav.side .foot{display:flex;flex-direction:column;align-items:flex-start}
 .sheet .lhlogo{width:150px;height:auto;display:block;margin-bottom:6px;background:#fff;border-radius:6px;padding:4px}
 .sheet .lh{border-image:linear-gradient(90deg,var(--brand) 0 70%,var(--leaf) 70% 80%,var(--accent) 80% 90%,var(--data) 90%) 1}
 @media (max-width:860px){.navmark{display:block;width:30px;height:30px;flex:none;align-self:center;margin-right:6px}}
+.kpis .tile{position:relative}
+.kpis .tile .chev{position:absolute;top:12px;right:12px;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);opacity:.45;transition:transform .2s}
+.kpis .tile.sel .chev{transform:rotate(-135deg);top:16px;opacity:.8}
+.tiles>.drill{grid-column:1/-1;background:var(--surface);border:1px solid var(--brand);border-radius:10px;padding:16px;box-shadow:0 6px 18px rgba(0,0,0,.08);min-width:0}
+.tiles>.drill.open{animation:dropdown .22s ease-out}
+@keyframes dropdown{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.tiles>.drill.open{animation:none}}

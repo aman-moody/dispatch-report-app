@@ -191,14 +191,15 @@ function monthWeeks(m){
 /* ---------- State & routing ---------- */
 const st={date:null,week:null,month:null,ov:"day",edit:null,ovDate:null,drill:null,sort:"total"};
 const ROUTES_V=["overview","daily","weekly","monthly","entry","import"];
-function route(){
+function route(keep){const y=window.scrollY;
   const h=location.hash.slice(1);let v=ROUTES_V.includes(h)?h:(RECORDS.length?"overview":"entry");
   document.querySelectorAll("nav.side a").forEach(a=>a.classList.toggle("on",a.dataset.r===v));
   if(!RECORDS.length&&["overview","daily","weekly","monthly"].includes(v)){$("#view").innerHTML=vEmpty();window.scrollTo(0,0);return}
   pickDefaults();if(v!=="entry")st.edit=null;
   $("#view").innerHTML=({overview:vOverview,daily:vDaily,weekly:vWeekly,monthly:vMonthly,entry:vEntry,import:vImport})[v]();
   if(v==="entry")initEntry();
-  window.scrollTo(0,0);
+  if(v==="overview")placeDrill();
+  window.scrollTo(0,keep?y:0);
 }
 function pickDefaults(){const r=sorted();if(!r.length)return;const last=r[r.length-1].date;
   if(!st.date||!RECORDS.some(o=>o.date===st.date))st.date=last;
@@ -214,7 +215,7 @@ document.addEventListener("change",e=>{const t=e.target;
   if(t.id==="selDate"){st.date=t.value;route()}
   if(t.id==="selWeek"){st.week=t.value;route()}
   if(t.id==="selMonth"){st.month=t.value;route()}
-  if(t.id==="ovDate"){st.ovDate=t.value;route()}
+  if(t.id==="ovDate"){st.ovDate=t.value;route(true)}
   if(["setFleet","setPool","setCompany","setHead","setHeadTitle","setPeak"].includes(t.id)){
     if($("#setPeak")){const pv=$("#setPeak").value.trim();if(pv)S.peak=pv}
     S.fleet=+$("#setFleet").value||S.fleet;S.pool=+$("#setPool").value||S.pool;S.company=$("#setCompany").value||S.company;S.head=$("#setHead").value;S.headTitle=$("#setHeadTitle").value;
@@ -231,9 +232,9 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(
   if(a==="backup")saveBackup();
   if(a==="clear"){if(b.dataset.armed){api.clearAll();location.hash="entry";location.reload()}else{b.dataset.armed="1";b.textContent="Tap again to delete every report on this device";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete all data on this device"},5000)}}
   if(a==="del-day"){if(b.dataset.armed){api.deleteReport(v).then(()=>reload("Report for "+dmy(v)+" deleted"))}else{b.dataset.armed="1";b.textContent="Tap again to delete";setTimeout(()=>{b.dataset.armed="";b.textContent="Delete"},4000)}}
-  if(a==="ov"){st.ov=v;route()}
-  if(a==="drill"){st.drill=st.drill===v?null:v;st.sort="total";route();if(st.drill){const el=document.getElementById("drill");if(el)el.scrollIntoView({block:"start"})}}
-  if(a==="dsort"){st.sort=v;route();const el=document.getElementById("drill");if(el)el.scrollIntoView({block:"start"})}
+  if(a==="ov"){st.ov=v;route(true)}
+  if(a==="drill"){st.drill=st.drill===v?null:v;st.sort="total";st.anim=!!st.drill;route(true);const t=document.querySelector(`.tile[data-v="${v}"]`);if(t)t.focus({preventScroll:true})}
+  if(a==="dsort"){st.sort=v;route(true)}
   if(a==="open-week"){st.week=v;location.hash="weekly"}
   if(a==="open-month"){st.month=v;location.hash="monthly"}
   if(a==="export")exportWord();
@@ -267,7 +268,7 @@ function kpiPanel(recs){
   const punct=M?(M-late)/M*100:null,fa=sum(X.map(x=>x.fa))/X.length,lf=rid/M,kmBus=km/M,lc=LIC.total?(LIC.total-LIC.expired)/LIC.total*100:null;
   const n=days.length,dd=n+" day"+(n===1?"":"s");
   const cngDays=days.filter(r=>r.cng),cng=sum(cngDays.map(r=>r.cng)),cngKm=sum(cngDays.map(r=>r.km));
-  const tile=(key,lab,val,sub,cls="")=>`<button type="button" class="tile ${cls}${st.drill===key?" sel":""}" data-act="drill" data-v="${key}" aria-expanded="${st.drill===key}"><small>${lab}</small><b>${val}</b><span>${sub}</span></button>`;
+  const tile=(key,lab,val,sub,cls="")=>`<button type="button" class="tile ${cls}${st.drill===key?" sel":""}" data-act="drill" data-v="${key}" aria-expanded="${st.drill===key}" aria-controls="drill"><i class="chev" aria-hidden="true"></i><small>${lab}</small><b>${val}</b><span>${sub}</span></button>`;
   return `<div class="card kpis"><div class="kh"><h2>Performance · ${esc(label)}</h2>
     <div class="kctl"><select id="ovDate" aria-label="Date">${recs.slice().reverse().map(r=>`<option value="${r.date}" ${r.date===last.date?"selected":""}>${dmy(r.date)} · ${dayName(r.date).slice(0,3)}</option>`).join("")}</select>
     <div class="seg" role="group" aria-label="Period">${[["day","Daily"],["week","Weekly"],["month","Monthly"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div></div>
@@ -280,11 +281,15 @@ function kpiPanel(recs){
       ${tile("lf","Average load factor",fmt(lf),"passengers per bus dispatched")}
       ${tile("kmBus","Average km per bus",fmt(kmBus),"km per bus dispatched per day")}
       ${tile("lic","Licence compliance",pct(lc,1),LIC.expired+" expired · "+LIC.soon+" expiring within a month")}
-    </div><p class="note" style="margin:0">Tap a figure to see its breakdown.</p></div>
+    </div><p class="note" style="margin:0">Tap a figure to open its summary below it. Tap again to close.</p></div>
   ${st.drill?drillCard(st.drill,days,X,label,dd):""}
   <div class="grid2 even">${dispatchCard(days,X,n,dd)}${driverCard(days,X,n,dd)}</div>`;
 }
 /* ---------- Overview drill-down ---------- */
+// The summary opens as a dropdown directly under the row of the tapped figure.
+function placeDrill(){const d=document.getElementById("drill"),t=d&&document.querySelector(".tile.sel");if(!t)return;
+  const tiles=[...document.querySelectorAll(".kpis .tile")],top=t.offsetTop;let last=t;tiles.forEach(x=>{if(x.offsetTop===top)last=x});
+  last.after(d);if(st.anim){d.classList.add("open");st.anim=false}}
 function mergeDetail(days,k){const by={};let withD=0,split=true;
   days.forEach(r=>{const s=r.src&&r.src[k];if(!s||!s.detail)return;withD++;if(!s.peakSplit)split=false;
     s.detail.forEach(([g,v,p,o])=>{const e=by[g]||(by[g]={g,v:0,p:0,o:0,n:0});e.v+=v;e.p+=p||0;e.o+=o||0;e.n++})});
@@ -293,7 +298,7 @@ function rankBar(v,max){return `<span class="rbar"><i style="width:${max?Math.ma
 function missingNote(days,withD,what){const n=days.length-withD;return n?`<p class="note" style="margin-top:8px">${n} of ${days.length} day${days.length===1?"":"s"} had no ${what} file uploaded, so ${n===1?"it is":"they are"} left out of this ranking${withD?"":""}.</p>`:""}
 function drillCard(k,days,X,label,dd){
   const n=days.length,title={rid:"Ridership by station",km:"Kilometres by bus",cng:"CNG consumption by bus",punct:"Dispatch punctuality",fa:"Fleet availability",lf:"Load factor",kmBus:"Kilometres per bus",lic:"Licence compliance"}[k];
-  const head=`<div class="kh"><h2>${title} · ${esc(label)}</h2><button class="btn sm" data-act="drill" data-v="${k}">Close</button></div>`;
+  const head=`<div class="kh"><h2>${title}</h2><button class="btn sm" data-act="drill" data-v="${k}" aria-label="Close summary">Close ▴</button></div>`;
   const wrap=b=>`<div class="card drill" id="drill">${head}${b}</div>`;
   const dayRows=(cols,rowFn,tot)=>`<div class="tw"><table class="list"><thead><tr><th>Day</th>${cols.map(c=>`<th class="n">${c}</th>`).join("")}</tr></thead><tbody>${days.map((r,i)=>`<tr><td>${dayName(r.date).slice(0,3)} ${dmy(r.date).slice(0,5)}</td>${rowFn(r,X[i]).map(v=>`<td class="n">${v}</td>`).join("")}</tr>`).join("")}${tot&&n>1?`<tr><td><b>Total</b></td>${tot.map(v=>`<td class="n"><b>${v}</b></td>`).join("")}</tr>`:""}</tbody></table></div>`;
   if(k==="rid"){
