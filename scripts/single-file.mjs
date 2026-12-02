@@ -17,3 +17,11 @@ html = html.slice(0, end) + `<script type="module">${safe(mod)}</script>\n` + ht
 html = html.replace(/<link rel="preconnect"[^>]*>\n?/, "");
 writeFileSync(new URL("Dispatch-Reports-Offline.html", dist), html);
 console.log("dist/Dispatch-Reports-Offline.html", Math.round(html.length / 1024) + " KB");
+
+// Web build for installing on phones: the same single page as index.html, plus manifest, icons and service worker.
+import { mkdirSync, copyFileSync } from "node:fs";
+const web = new URL("../dist-web/", import.meta.url);
+mkdirSync(web, { recursive: true });
+writeFileSync(new URL("index.html", web), html);
+for (const f of ["manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]) copyFileSync(new URL(f, dist), new URL(f, web));
+console.log("dist-web/ ready for hosting");

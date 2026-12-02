@@ -205,3 +205,5 @@ nav.side .foot{display:flex;flex-direction:column;align-items:flex-start}
 .tiles>.drill.open{animation:dropdown .22s ease-out}
 @keyframes dropdown{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.tiles>.drill.open{animation:none}}
+.installbtn{margin-top:10px;font:inherit;font-weight:600;color:var(--on-brand);background:var(--brand);border:0;border-radius:8px;padding:9px 12px;text-align:left;cursor:pointer}
+@media (max-width:860px){.installbtn{margin:0 0 0 6px;flex:none;padding:6px 10px;white-space:nowrap}}

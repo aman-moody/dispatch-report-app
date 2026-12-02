@@ -751,6 +751,18 @@ async function boot(){
   route();
 }
 
+/* ---------- Install on the home screen (when served from a website) ---------- */
+let installEvt=null;
+if(location.protocol.startsWith("http")&&"serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvt=e;const b=$("#installBtn");if(b)b.hidden=false});
+window.addEventListener("appinstalled",()=>{installEvt=null;const b=$("#installBtn");if(b)b.hidden=true;toast("Installed. Open Dispatch from your home screen.")});
+document.addEventListener("click",e=>{if(e.target.id!=="installBtn"||!installEvt)return;installEvt.prompt();installEvt.userChoice.finally(()=>{installEvt=null;e.target.hidden=true})});
+const standalone=()=>matchMedia("(display-mode: standalone)").matches||navigator.standalone;
+function installHelp(){if(standalone())return "";
+  const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
+  if(!location.protocol.startsWith("http"))return `<div class="card"><h2>Put the app on your home screen</h2><p class="note">This copy was opened as a file, so it can't be installed. Open the app's web address in Chrome or Safari to install it.</p></div>`;
+  return `<div class="card"><h2>Put the app on your home screen</h2><p class="note">${ios?"In Safari, tap the Share button, then <b>Add to Home Screen</b>.":"Tap <b>Install app</b> in the menu, or open the browser menu (⋮) and choose <b>Install app</b> or <b>Add to Home screen</b>."} After that it opens like any other app and works without internet.</p></div>`}
+
 /* ---------- Import reports, backup ---------- */
 function reload(msg){api.loadAll().then(all=>{RECORDS=all.records;for(const k in NOTES)delete NOTES[k];Object.assign(NOTES,all.notes);if(msg)toast(msg);route()})}
 function vImport(){return `<div class="bar"><h1>Import reports</h1></div>
@@ -759,7 +771,7 @@ function vImport(){return `<div class="bar"><h1>Import reports</h1></div>
     <label class="drop" id="dropZone" for="impFiles"><b>Choose files</b> or drop them here<input id="impFiles" type="file" multiple accept=".docx,.json" hidden></label>
     <div id="impResult" class="upres" style="margin-top:12px"></div>
     <p class="note" style="margin-top:10px">Only Word files exported from this app can be imported. If someone opens the file in Word and saves it again, ask them to export it again instead.</p></div>
-  <div class="card"><h2>Data on this device</h2>
+  ${installHelp()}<div class="card"><h2>Data on this device</h2>
     <p class="note" style="margin-bottom:12px">${RECORDS.length} daily report${RECORDS.length===1?"":"s"} are saved in this browser. Save a backup now and then, especially before clearing the browser or changing phones.</p>
     <div class="bar"><button class="btn" data-act="backup">Save a backup</button><label class="btn" for="restoreFile">Restore a backup<input id="restoreFile" type="file" accept=".json" hidden></label><button class="btn" data-act="clear">Delete all data on this device</button></div></div>`}
 function readDocxReport(buf){

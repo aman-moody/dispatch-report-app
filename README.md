@@ -6,6 +6,12 @@ Dispatchers fill in one daily report per day on their own phone or computer. The
 
 Copy `Dispatch-Reports-Offline.html` to the phone or computer (from the latest build, or build it yourself below) and open it in Chrome, Edge or Safari. That one file is the whole app. Open the same file each time, because reports are saved for that file in that browser.
 
+## Putting it on phones (home screen app)
+
+`npm run build:offline` also writes `dist-web/`: the same app plus an icon, a manifest and an offline cache, ready to host on any website. Once someone opens the web address, they can install it ("Add to Home screen" / "Install app") and it then works without internet. Reports still stay on each phone.
+
+Hosting on Vercel: sign in at vercel.com with GitHub, **Add New → Project**, import this repository and click **Deploy**. `vercel.json` already sets the build. No environment variables are needed.
+
 ## Daily use
 
 - **Dispatcher:** New daily entry, then Save daily report. On the Daily report page tap **Share** (phones) or **Export to Word**, and send the file to the Head of Dispatch.
