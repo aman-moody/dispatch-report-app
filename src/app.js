@@ -148,6 +148,8 @@ function derive(r){
   x.paxKm=r.rid/r.km;x.lf=r.rid/(S.lfBasis==="used"?r.used:x.m);
   x.kmBus=r.km/x.m;x.kmDriver=r.km/x.shifts;
   x.cngRatio=r.cng?r.km/r.cng:null;
+  // CNG bus basis (Aman, 2 Dec 2026): morning counts the planned buses, afternoon counts the buses actually dispatched.
+  x.cngBuses=x.plan+x.e;x.cngPerBus=r.cng&&x.cngBuses?r.cng/x.cngBuses:null;x.kmPerCngBus=x.cngBuses?r.km/x.cngBuses:null;
   return x;
 }
 
@@ -316,7 +318,7 @@ function drillCard(k,days,X,label,dd){
   if(k==="km"||k==="kmBus"||k==="cng"){
     const K=mergeDetail(days,"km"),C=mergeDetail(days,"cng"),isC=k==="cng",main=isC?C:K;
     const typed=isC?days.filter(r=>r.cng):days;
-    const daily=isC?dayRows(["CNG (kg)","Kilometres","Km per kg"],r=>[fmt(r.cng,1),fmt(r.km),r.cng?fmt(r.km/r.cng,2):"—"],[fmt(sum(typed.map(r=>r.cng)),1),fmt(sum(days.map(r=>r.km))),""])
+    const daily=isC?dayRows(["CNG (kg)","Kilometres","Km per kg","Morning planned","Afternoon dispatched","Buses counted","Kg per bus","Km per bus"],(r,x)=>[fmt(r.cng,1),fmt(r.km),r.cng?fmt(r.km/r.cng,2):"—",fmt(x.plan),fmt(x.e),fmt(x.cngBuses),fmt(x.cngPerBus,1),fmt(x.kmPerCngBus,1)],[fmt(sum(typed.map(r=>r.cng)),1),fmt(sum(days.map(r=>r.km))),"",fmt(sum(X.map(x=>x.plan))),fmt(sum(X.map(x=>x.e))),fmt(sum(X.map(x=>x.cngBuses))),"",""])
       :dayRows(["Kilometres","Buses dispatched","Km per bus"],(r,x)=>[fmt(r.km),fmt(x.m),fmt(x.kmBus,1)],[fmt(sum(days.map(r=>r.km))),fmt(sum(X.map(x=>x.m))),""]);
     if(!main.withD)return wrap(`<p>No per-bus figures yet for ${esc(label)}. In the daily entry, choose <b>Upload file</b> under ${isC?"CNG":"Kilometres"} and use a file with a bus column and ${isC?"CNG in kg":"kilometres"}.</p>`+daily);
     const kmBy={},cgBy={};K.list.forEach(e=>kmBy[e.g]=e);C.list.forEach(e=>cgBy[e.g]=e);
@@ -420,7 +422,7 @@ function vDaily(){
       <div class="tw"><table><thead><tr><th>Morning buses</th><th class="n">On time</th><th class="n">Late</th><th class="n">Early</th><th class="n">Punctuality %</th></tr></thead><tbody><tr><td>${x.m}</td><td class="n">${x.onTime}</td><td class="n">${r.late}</td><td class="n">${r.early}</td><td class="n"><b>${pct(x.punct)}</b></td></tr></tbody></table></div>
       <h4>IV. Operational buses</h4>
       <div class="tw"><table><thead><tr><th>Date</th><th class="n">Operational buses</th><th class="n">Reliability</th><th class="n">Under maintenance</th><th class="n">Percentage reliability</th></tr></thead><tbody><tr><td>${dmy(r.date)}</td><td class="n">${S.fleet}</td><td class="n">${r.avail}</td><td class="n">${x.maint}</td><td class="n"><b>${pct(x.fa)}</b></td></tr></tbody></table></div>
-      <h4>V. Kilometres</h4>${srcNote(r,"km")}${srcNote(r,"cng")}
+      <h4>V. Kilometres</h4>${srcNote(r,"km")}${srcNote(r,"cng")}${r.cng?`<p class="srcnote">CNG per bus: ${fmt(x.cngPerBus,1)} kg and ${fmt(x.kmPerCngBus,1)} km, counting ${x.plan} buses planned for the morning plus ${x.e} buses dispatched in the afternoon (${x.cngBuses}).</p>`:""}
       <div class="tw"><table><thead><tr><th>Date</th><th class="n">Kilometres</th>${r.cng?'<th class="n">CNG (kg)</th><th class="n">Km per kg</th>':""}</tr></thead><tbody><tr><td>${dmy(r.date)}</td><td class="n"><b>${fmt(r.km)}</b></td>${r.cng?`<td class="n">${fmt(r.cng)}</td><td class="n">${fmt(x.cngRatio,2)}</td>`:""}</tr></tbody></table></div>
       <p>Passengers travelled per kilometre: <b class="v">${fmt(x.paxKm,1)}</b>, with a load factor of <b class="v">${fmt(x.lf)}</b> passengers per bus. The average was <b class="v">${fmt(x.kmDriver)}</b> km per driver and <b class="v">${fmt(x.kmBus)}</b> km per bus, and <b class="v">${r.used}</b> buses were used throughout the day.</p>
       <h4>VI. Safety performance (HSE)</h4>
