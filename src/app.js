@@ -1,5 +1,7 @@
 import {api,storageOK} from "./db.js";
 import SAMPLE from "./sample-reports.json";
+import LOGO from "./brand/mofat-logo.png?inline";
+import MARK from "./brand/mofat-mark.png?inline";
 /* ---------- Settings & reference data ---------- */
 /* ---------- Uploads: spreadsheet exports analysed in the browser ---------- */
 let UPSRC={};
@@ -238,7 +240,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(
 });
 
 /* ---------- Shared bits ---------- */
-function letterhead(kind,meta){return `<div class="lh"><div class="co">${esc(S.company)}<small>${esc(S.dept)} Department · Dispatch Unit</small></div><div class="meta">${meta}</div></div>`}
+function letterhead(kind,meta){return `<div class="lh"><img class="lhlogo" src="${LOGO}" alt="MOFAT" width="150" height="47"><div class="co">${esc(S.company)}<small>${esc(S.dept)} Department · Dispatch Unit</small></div><div class="meta">${meta}</div></div>`}
 function sign(dateStr,title){return `<div class="sign"><span class="note">Prepared by</span><b>${esc(S.head)}</b><span>${esc(title||S.headTitle)}</span><span>${dateStr}</span></div>`}
 function bars(items,{h=200,fmtTick=v=>fmt(v/1000)+"k",label2}={}){
   const W=640,pl=46,pr=10,pt=18,pb=34,max=Math.max(...items.map(i=>i.v))*1.12||1;
@@ -700,7 +702,7 @@ function buildWord(){
   c.querySelectorAll("a").forEach(n=>n.replaceWith(document.createTextNode(n.textContent)));
   const view=location.hash.slice(1);
   const name=view==="daily"?"Daily Report "+dmy(st.date).replace(/\//g,"-"):view==="weekly"?"Weekly Dispatch Review "+weekRange(st.week).map(x=>dmy(x).replace(/\//g,"-")).join(" to "):"Monthly Report "+monthLabel(st.month);
-  const css=`body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#000}h2{font-size:15pt;text-align:center;text-transform:uppercase}h3{font-size:12pt;text-transform:uppercase;margin:14pt 0 6pt}h4{font-size:11pt;text-transform:uppercase;color:#0e5a4b;margin:10pt 0 4pt}table{border-collapse:collapse;width:100%;margin:4pt 0}th,td{border:1px solid #777;padding:3pt 5pt;font-size:10pt;vertical-align:top}th{background:#dcebe6;text-transform:uppercase;font-size:9pt}td.n,th.n{text-align:right}tr.tot td{font-weight:bold;background:#eef2f1}.lh{border-bottom:2pt solid #0e5a4b;padding-bottom:6pt}.co{font-size:14pt;font-weight:bold;color:#0e5a4b;text-transform:uppercase}.co small{display:block;font-size:9pt;color:#555;text-transform:none;font-weight:normal}.meta{font-size:9pt;color:#555}.facts span{margin-right:14pt}.note,.srcnote{font-size:9pt;color:#555}.sign b{text-transform:uppercase}`;
+  const css=`body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#000}h2{font-size:15pt;text-align:center;text-transform:uppercase}h3{font-size:12pt;text-transform:uppercase;margin:14pt 0 6pt}h4{font-size:11pt;text-transform:uppercase;color:#be0b12;margin:10pt 0 4pt}table{border-collapse:collapse;width:100%;margin:4pt 0}th,td{border:1px solid #777;padding:3pt 5pt;font-size:10pt;vertical-align:top}th{background:#fbe5e6;text-transform:uppercase;font-size:9pt}td.n,th.n{text-align:right}tr.tot td{font-weight:bold;background:#eef2f1}.lh{border-bottom:2pt solid #be0b12;padding-bottom:6pt}.lhlogo{width:150pt}.co{font-size:14pt;font-weight:bold;color:#be0b12;text-transform:uppercase}.co small{display:block;font-size:9pt;color:#555;text-transform:none;font-weight:normal}.meta{font-size:9pt;color:#555}.facts span{margin-right:14pt}.note,.srcnote{font-size:9pt;color:#555}.sign b{text-transform:uppercase}`;
   const rec=view==="daily"?RECORDS.find(o=>o.date===st.date):null;
   const embed=rec?`<!--DRA-DATA:${btoa(unescape(encodeURIComponent(JSON.stringify({app:"dispatch-report-app",v:1,report:rec,notes:{["d-"+rec.date+"-conclusion"]:NOTES["d-"+rec.date+"-conclusion"]}}))))}:DRA-DATA-->`:"";
   const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${esc(name)}</title><style>${css}</style></head><body>${c.innerHTML}${embed}</body></html>`;
@@ -737,6 +739,7 @@ async function boot(){
       if(all.licence)LIC=all.licence;if(all.settings){const {routes,...rest}=all.settings;Object.assign(S,rest);if(routes&&routes.length)ROUTES=routes}}
   }catch(err){$("#view").innerHTML=`<div class="card"><h2>Could not open the saved reports</h2><p>${esc(err.message)}</p></div>`;return}
   $("#coName").textContent=S.company;
+  $("#brandLogo").src=LOGO;$("#navMark").src=MARK;$("#favicon").href=MARK;
   if(!storageOK)document.querySelector("main").insertAdjacentHTML("afterbegin",`<div class="warnbar" role="alert"><b>Reports can't be kept here.</b> This window blocks saving, which happens when the file is opened inside a preview or a private window. You can still fill in and export a report, but it is lost when you close this. To keep reports, download the file and open it in Chrome, Edge or Safari.</div>`);
   route();
 }
