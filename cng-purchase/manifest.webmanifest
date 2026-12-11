@@ -1,0 +1,32 @@
+{
+  "id": "./",
+  "name": "Mofat CNG Purchase",
+  "short_name": "CNG Purchase",
+  "description": "Log each bus CNG fill (bus, driver, odometer, kg) with its purchase amount, with or without internet, and send Excel reports.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#078A34",
+  "theme_color": "#078A34",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
