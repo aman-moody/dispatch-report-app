@@ -34,3 +34,7 @@ npm run build:offline   # writes dist/Dispatch-Reports-Offline.html
 - Fleet availability = buses available ÷ planned fleet.
 - Dispatch punctuality = on-time morning buses ÷ morning buses dispatched.
 - Weeks run 1–7, 8–14, 15–21 and 22 to the end of the month, as in the Word reports.
+
+## Also served from this repo: Mofat CNG Purchase
+
+The `cng-purchase/` folder is a separate app (CNG purchase log for pump attendants), served by GitHub Pages at https://aman-moody.github.io/dispatch-report-app/cng-purchase/ from the `cng-purchase/` folder of the `gh-pages` branch. When publishing the Dispatch app to `gh-pages`, keep that folder.

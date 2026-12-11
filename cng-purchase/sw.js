@@ -15,14 +15,16 @@ self.addEventListener("activate", event => {
   );
 });
 
+// Another app on this web address can clear this app's stored copy, so a missing file is fetched and stored again.
+const OWN = new Set(FILES.map(f => new URL(f, self.location).pathname));
 self.addEventListener("fetch", event => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (req.mode === "navigate") {
-    event.respondWith(caches.match("./index.html").then(hit => hit || fetch(req)));
-    return;
-  }
-  event.respondWith(caches.match(req, {ignoreSearch: true}).then(hit => hit || fetch(req)));
+  const nav = req.mode === "navigate", key = nav ? "./index.html" : req;
+  event.respondWith(caches.open(CACHE).then(c => c.match(key, {ignoreSearch: true}).then(hit => hit || fetch(req).then(res => {
+    if (res.ok && (nav || OWN.has(url.pathname))) c.put(key, res.clone());
+    return res;
+  }))));
 });
