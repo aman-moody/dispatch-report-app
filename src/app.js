@@ -434,17 +434,29 @@ function vOverview(){
   const recs=sorted(),upto=todayStr();
   const pending=recs.filter(r=>r.status==="submitted").length;
   const cm=upto.slice(0,7),missing=[];for(let d=1;d<+upto.slice(8);d++){const s=cm+"-"+String(d).padStart(2,"0");if(!recs.find(r=>r.date===s))missing.push(s)}
-  const rows=recs.slice().reverse().map(r=>{const y=derive(r);return `<tr><td>${dmy(r.date)}<div class="note">${dayName(r.date)}</div></td><td>${esc(r.dispatcher)}</td><td class="n">${fmt(y.m)}/${fmt(y.plan)}</td><td class="n">${fmt(r.rid)}</td><td>${statusPill(r.status)}</td><td style="text-align:right;white-space:nowrap">${r.status==="submitted"&&isHead()?`<button class="btn sm pri" data-act="approve-day" data-v="${r.date}">Approve</button> `:""}<button class="btn sm" data-act="open-day" data-v="${r.date}">Open</button></td></tr>`}).join("");
-  const wk=weekKeys().map(k=>{const t=weekAgg(k),[a,b]=weekRange(k),need=+b.slice(-2)-+a.slice(-2)+1;return `<tr><td>${weekLabel(k)}</td><td class="n">${t.days.length}/${need}</td><td>${statusPill(WEEK_STATUS[k]||"draft")}</td><td style="text-align:right"><button class="btn sm" data-act="open-week" data-v="${k}">Open</button></td></tr>`}).join("");
+  // The lists below follow the date chosen above (today when the app opens): that day, its week and its month only.
+  const sel=st.ovDate||upto,wkSel=weekKey(sel),mSel=sel.slice(0,7),[wa,wb]=weekRange(wkSel),wNeed=+wb.slice(-2)-+wa.slice(-2)+1;
+  const inPer=st.ov==="week"?r=>r.date>=wa&&r.date<=wb:st.ov==="month"?r=>r.date.slice(0,7)===mSel:r=>r.date===sel;
+  const perName=st.ov==="week"?weekLabel(wkSel):st.ov==="month"?monthLabel(mSel):dayName(sel)+", "+dmy(sel);
+  const shown=recs.filter(inPer),older=recs.filter(r=>r.status==="submitted"&&!inPer(r)).reverse();
+  const wDays=recs.filter(r=>r.date>=wa&&r.date<=wb).length,mDays=recs.filter(r=>r.date.slice(0,7)===mSel).length;
+  const empty=t=>`<p class="note" style="margin:6px 0 0"><b>${t}</b></p>`;
+  const rows=shown.slice().reverse().map(r=>{const y=derive(r);return `<tr><td>${dmy(r.date)}<div class="note">${dayName(r.date)}</div></td><td>${esc(r.dispatcher)}</td><td class="n">${fmt(y.m)}/${fmt(y.plan)}</td><td class="n">${fmt(r.rid)}</td><td>${statusPill(r.status)}</td><td style="text-align:right;white-space:nowrap">${r.status==="submitted"&&isHead()?`<button class="btn sm pri" data-act="approve-day" data-v="${r.date}">Approve</button> `:""}<button class="btn sm" data-act="open-day" data-v="${r.date}">Open</button></td></tr>`}).join("");
+  const wk=wDays?`<div class="tw"><table class="list"><thead><tr><th>Week</th><th class="n">Days in</th><th>Status</th><th></th></tr></thead><tbody><tr><td>${weekLabel(wkSel)}</td><td class="n">${wDays}/${wNeed}</td><td>${statusPill(WEEK_STATUS[wkSel]||"draft")}</td><td style="text-align:right"><button class="btn sm" data-act="open-week" data-v="${wkSel}">Open</button></td></tr></tbody></table></div>`
+    :empty(`No weekly review for ${weekLabel(wkSel)} yet.`)+`<p class="note">It builds itself once daily reports for this week are in.</p>`;
+  const mo=mDays?`<div class="tw"><table class="list"><tbody><tr><td>${monthLabel(mSel)}<div class="note">${mDays} of ${lastDay(mSel)} days reported</div></td><td>${statusPill(MONTH_STATUS[mSel]||"draft")}</td><td style="text-align:right"><button class="btn sm" data-act="open-month" data-v="${mSel}">Open</button></td></tr></tbody></table></div>`
+    :empty(`No monthly report for ${monthLabel(mSel)} yet.`)+`<p class="note">It builds itself once daily reports for this month are in.</p>`;
   return `<div class="bar"><h1>Overview</h1><button class="btn" onclick="location.hash='import'">Import reports</button><button class="btn pri" onclick="location.hash='entry'">New daily entry</button></div>
   ${kpiPanel(recs)}
   <div class="grid2">
-    <div class="card"><h2>Daily reports from dispatchers${pending?` <span class="pill submitted" style="margin-left:6px">${pending} to approve</span>`:""}</h2><div class="tw"><table class="list"><thead><tr><th>Date</th><th>Submitted by</th><th class="n">Dispatched</th><th class="n">Ridership</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="card"><h2>Daily reports from dispatchers${pending?` <span class="pill submitted" style="margin-left:6px">${pending} to approve</span>`:""}</h2><p class="note" style="margin:-4px 0 8px">${esc(perName)}</p>
+      ${shown.length?`<div class="tw"><table class="list"><thead><tr><th>Date</th><th>Submitted by</th><th class="n">Dispatched</th><th class="n">Ridership</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+        :empty(st.ov==="day"?`No daily report submitted for ${sel===upto?"today":dmy(sel)} yet.`:`No daily reports submitted for ${st.ov==="week"?"this week":"this month"} yet.`)}
+      ${older.length?`<p class="note" style="margin-top:10px">${older.length} earlier report${older.length===1?"":"s"} still awaiting approval: ${older.slice(0,5).map(r=>`<a href="#daily" data-act="open-day" data-v="${r.date}">${dmy(r.date)}</a>`).join(", ")}${older.length>5?"…":""}</p>`:""}
       ${missing.length?`<p class="note" style="margin-top:10px"><span class="pill missing">Not submitted</span> ${missing.length} day${missing.length===1?"":"s"} in ${monthLabel(cm)}: ${missing.slice(0,6).map(s=>dmy(s).slice(0,5)).join(", ")}${missing.length>6?"…":""}</p>`:""}</div>
     <div style="display:flex;flex-direction:column;gap:18px;min-width:0">
-      <div class="card"><h2>Weekly reviews</h2><div class="tw"><table class="list"><thead><tr><th>Week</th><th class="n">Days in</th><th>Status</th><th></th></tr></thead><tbody>${wk}</tbody></table></div></div>
-      <div class="card"><h2>Monthly reports</h2><div class="tw"><table class="list"><tbody>
-        ${monthKeys().reverse().map(m=>`<tr><td>${monthLabel(m)}</td><td>${statusPill(MONTH_STATUS[m]||"draft")}</td><td style="text-align:right"><button class="btn sm" data-act="open-month" data-v="${m}">Open</button></td></tr>`).join("")}</tbody></table></div></div>
+      <div class="card"><h2>Weekly review</h2>${wk}</div>
+      <div class="card"><h2>Monthly report</h2>${mo}</div>
       <div class="card"><h2>Reference settings</h2><div class="fgrid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
         <label for="setFleet">Planned fleet (buses)<input id="setFleet" type="number" value="${S.fleet}" ${isAdmin()?"":"disabled"}></label>
         <label for="setPool">Driver pool<input id="setPool" type="number" value="${S.pool}" ${isAdmin()?"":"disabled"}></label>
