@@ -253,6 +253,14 @@ function monthKeys(){return [...new Set(sorted().map(r=>r.date.slice(0,7)))]}
 function vEmpty(){return `<div class="bar"><h1>No reports on this device yet</h1></div><div class="card"><p>Fill in a daily report, or import the Word reports your dispatchers send you. Everything stays on this device and works without internet.</p>
   <div class="bar" style="margin-top:14px"><button class="btn pri" onclick="location.hash='entry'">New daily entry</button><button class="btn" onclick="location.hash='import'">Import reports</button><button class="btn" data-act="sample">Try it with sample reports</button></div></div>`}
 window.addEventListener("hashchange",route);
+// When the app is left open or resumed on a new day, views still on the old "today" move to the new today.
+let openDay=todayStr();
+function rollDay(){const t=todayStr();if(t===openDay)return;const old=openDay;openDay=t;
+  if(st.ovDate===old)st.ovDate=t;if(st.date===old)st.date=t;
+  if(st.week===weekKey(old))st.week=null;if(st.month===old.slice(0,7))st.month=null;
+  if(!st.edit&&RECORDS.length)route(true)}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)rollDay()});
+window.addEventListener("focus",rollDay);setInterval(rollDay,60000);
 document.addEventListener("click",e=>{const a=e.target.closest("nav.side a[data-r=entry]");if(a&&st.edit){st.edit=null;if(location.hash==="#entry")route()}});
 const noteTimers={};document.addEventListener("input",e=>{const el=e.target.closest(".ed");if(!el)return;const k=el.dataset.note;NOTES[k]=el.innerHTML;clearTimeout(noteTimers[k]);noteTimers[k]=setTimeout(()=>api.saveNote(k,NOTES[k]).catch(err=>toast("Could not save your text: "+err.message)),800)});
 document.addEventListener("change",e=>{const t=e.target;
