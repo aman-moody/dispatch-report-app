@@ -238,14 +238,29 @@ function route(keep){const y=window.scrollY;
   if(v==="overview")placeDrill();
   window.scrollTo(0,keep?y:0);
 }
-function pickDefaults(){const r=sorted();if(!r.length)return;const last=r[r.length-1].date;
-  if(!st.date||!RECORDS.some(o=>o.date===st.date))st.date=last;
-  if(!st.week||!weekKeys().includes(st.week))st.week=weekKey(last);
-  if(!st.month||!monthKeys().includes(st.month))st.month=last.slice(0,7)}
+// The app opens on today's date (device local time). A day with no report shows an empty state, not the last entry.
+function pickDefaults(){const r=sorted();if(!r.length)return;const last=r[r.length-1].date,today=todayStr();
+  if(!st.date||(st.date!==today&&!RECORDS.some(o=>o.date===st.date)))st.date=today;
+  if(!st.ovDate||(st.ovDate!==today&&!RECORDS.some(o=>o.date===st.ovDate)))st.ovDate=today;
+  if(!st.week||!weekKeys().includes(st.week))st.week=weekKeys().includes(weekKey(today))?weekKey(today):weekKey(last);
+  if(!st.month||!monthKeys().includes(st.month))st.month=monthKeys().includes(today.slice(0,7))?today.slice(0,7):last.slice(0,7)}
+// Date list for a picker: today first when it has no report yet, then every saved report, newest first.
+function dateOpts(sel){const today=todayStr(),ds=sorted().map(r=>r.date).reverse();if(!ds.includes(today))ds.unshift(today);
+  return ds.map(d=>`<option value="${d}" ${d===sel?"selected":""}>${dmy(d)} · ${dayName(d).slice(0,3)}${d===today?" (today)":""}</option>`).join("")}
+function noReportCard(date){return `<div class="card"><p><b>No report for ${dayName(date)}, ${dmy(date)} yet.</b> ${date===todayStr()?"Today's":"This day's"} figures appear here once the daily report is filled in or imported.</p>
+  <div class="bar" style="margin-top:12px">${date===todayStr()?`<button class="btn pri" onclick="location.hash='entry'">Fill in today's report</button>`:""}<button class="btn" onclick="location.hash='import'">Import reports</button></div></div>`}
 function monthKeys(){return [...new Set(sorted().map(r=>r.date.slice(0,7)))]}
 function vEmpty(){return `<div class="bar"><h1>No reports on this device yet</h1></div><div class="card"><p>Fill in a daily report, or import the Word reports your dispatchers send you. Everything stays on this device and works without internet.</p>
   <div class="bar" style="margin-top:14px"><button class="btn pri" onclick="location.hash='entry'">New daily entry</button><button class="btn" onclick="location.hash='import'">Import reports</button><button class="btn" data-act="sample">Try it with sample reports</button></div></div>`}
 window.addEventListener("hashchange",route);
+// When the app is left open or resumed on a new day, views still on the old "today" move to the new today.
+let openDay=todayStr();
+function rollDay(){const t=todayStr();if(t===openDay)return;const old=openDay;openDay=t;
+  if(st.ovDate===old)st.ovDate=t;if(st.date===old)st.date=t;
+  if(st.week===weekKey(old))st.week=null;if(st.month===old.slice(0,7))st.month=null;
+  if(!st.edit&&RECORDS.length)route(true)}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)rollDay()});
+window.addEventListener("focus",rollDay);setInterval(rollDay,60000);
 document.addEventListener("click",e=>{const a=e.target.closest("nav.side a[data-r=entry]");if(a&&st.edit){st.edit=null;if(location.hash==="#entry")route()}});
 const noteTimers={};document.addEventListener("input",e=>{const el=e.target.closest(".ed");if(!el)return;const k=el.dataset.note;NOTES[k]=el.innerHTML;clearTimeout(noteTimers[k]);noteTimers[k]=setTimeout(()=>api.saveNote(k,NOTES[k]).catch(err=>toast("Could not save your text: "+err.message)),800)});
 document.addEventListener("change",e=>{const t=e.target;
@@ -293,13 +308,17 @@ const statusPill=s=>`<span class="pill ${s}">${({approved:"Approved",submitted:"
 
 /* ---------- Overview KPI panel ---------- */
 function kpiPanel(recs){
-  if(!st.ovDate||!recs.some(r=>r.date===st.ovDate))st.ovDate=recs[recs.length-1].date;
-  const last=recs.find(r=>r.date===st.ovDate),p=st.ov;
+  const last={date:st.ovDate},p=st.ov;
   let days,label;
   const cover=(a,b)=>{const need=+b.slice(-2)-+a.slice(-2)+1;return days.length<need?` (${days.length} of ${need} days reported)`:` (all ${need} days)`};
-  if(p==="day"){days=[last];label="Daily · "+dayName(last.date)+", "+dmy(last.date)}
+  if(p==="day"){days=recs.filter(r=>r.date===last.date);label="Daily · "+dayName(last.date)+", "+dmy(last.date)}
   else if(p==="week"){const k=weekKey(last.date),[a,b]=weekRange(k);days=weekAgg(k).days.map(o=>o.r);label="Weekly · Week "+ROMAN[+k.slice(-1)-1]+", "+dmy(a).slice(0,5)+" to "+dmy(b)+cover(a,b)}
   else{const m=last.date.slice(0,7),a=m+"-01",b=m+"-"+String(lastDay(m)).padStart(2,"0");days=recs.filter(r=>r.date.slice(0,7)===m);label="Monthly · "+monthLabel(m)+", "+dmy(a).slice(0,5)+" to "+dmy(b)+cover(a,b)}
+  const head=`<div class="kctl"><select id="ovDate" aria-label="Date">${dateOpts(last.date)}</select>
+    <div class="seg" role="group" aria-label="Period">${[["day","Daily"],["week","Weekly"],["month","Monthly"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div>`;
+  if(!days.length)return `<div class="card kpis"><div class="kh"><h2>Performance · ${esc(label.replace(/ \(.*\)$/,""))}</h2>${head}</div>
+    <p style="margin:6px 0 0"><b>No report for ${p==="day"?dayName(last.date)+", "+dmy(last.date):p==="week"?"this week":"this month"} yet.</b> ${p==="day"&&last.date===todayStr()?"Today's figures appear here once the daily report is filled in or imported.":"Pick another date, or switch to Weekly or Monthly."}</p>
+    ${p==="day"&&last.date===todayStr()?`<div class="bar" style="margin-top:12px"><button class="btn pri" onclick="location.hash='entry'">Fill in today's report</button></div>`:""}</div>`;
   const X=days.map(derive),M=sum(X.map(x=>x.m)),late=sum(days.map(r=>r.late+r.early));
   const rid=sum(days.map(r=>r.rid)),km=sum(days.map(r=>r.km));
   const punct=M?(M-late)/M*100:null,fa=sum(X.map(x=>x.fa))/X.length,lf=rid/M,kmBus=km/M,lc=LIC.total?(LIC.total-LIC.expired)/LIC.total*100:null;
@@ -307,8 +326,7 @@ function kpiPanel(recs){
   const cngDays=days.filter(r=>r.cng),cng=sum(cngDays.map(r=>r.cng)),cngKm=sum(cngDays.map(r=>r.km));
   const tile=(key,lab,val,sub,cls="")=>`<button type="button" class="tile ${cls}${st.drill===key?" sel":""}" data-act="drill" data-v="${key}" aria-expanded="${st.drill===key}" aria-controls="drill"><i class="chev" aria-hidden="true"></i><small>${lab}</small><b>${val}</b><span>${sub}</span></button>`;
   return `<div class="card kpis"><div class="kh"><h2>Performance · ${esc(label)}</h2>
-    <div class="kctl"><select id="ovDate" aria-label="Date">${recs.slice().reverse().map(r=>`<option value="${r.date}" ${r.date===last.date?"selected":""}>${dmy(r.date)} · ${dayName(r.date).slice(0,3)}</option>`).join("")}</select>
-    <div class="seg" role="group" aria-label="Period">${[["day","Daily"],["week","Weekly"],["month","Monthly"]].map(([v,l])=>`<button type="button" data-act="ov" data-v="${v}" class="${p===v?"on":""}">${l}</button>`).join("")}</div></div></div>
+    ${head}</div>
     <div class="tiles">
       ${tile("rid","Total ridership",fmt(rid),(n===1?"riders, whole day":"riders, "+dd)+" · tap for station ranking","wide")}
       ${tile("km","Total kilometres",fmt(km),"km covered, "+dd)}
@@ -413,9 +431,9 @@ function driverCard(days,X,n,dd){
 
 /* ---------- Overview ---------- */
 function vOverview(){
-  const recs=sorted(),last=recs[recs.length-1],x=derive(last);
+  const recs=sorted(),upto=todayStr();
   const pending=recs.filter(r=>r.status==="submitted").length;
-  const cm=last.date.slice(0,7),missing=[];for(let d=1;d<=+last.date.slice(8);d++){const s=cm+"-"+String(d).padStart(2,"0");if(!recs.find(r=>r.date===s))missing.push(s)}
+  const cm=upto.slice(0,7),missing=[];for(let d=1;d<+upto.slice(8);d++){const s=cm+"-"+String(d).padStart(2,"0");if(!recs.find(r=>r.date===s))missing.push(s)}
   const rows=recs.slice().reverse().map(r=>{const y=derive(r);return `<tr><td>${dmy(r.date)}<div class="note">${dayName(r.date)}</div></td><td>${esc(r.dispatcher)}</td><td class="n">${fmt(y.m)}/${fmt(y.plan)}</td><td class="n">${fmt(r.rid)}</td><td>${statusPill(r.status)}</td><td style="text-align:right;white-space:nowrap">${r.status==="submitted"&&isHead()?`<button class="btn sm pri" data-act="approve-day" data-v="${r.date}">Approve</button> `:""}<button class="btn sm" data-act="open-day" data-v="${r.date}">Open</button></td></tr>`}).join("");
   const wk=weekKeys().map(k=>{const t=weekAgg(k),[a,b]=weekRange(k),need=+b.slice(-2)-+a.slice(-2)+1;return `<tr><td>${weekLabel(k)}</td><td class="n">${t.days.length}/${need}</td><td>${statusPill(WEEK_STATUS[k]||"draft")}</td><td style="text-align:right"><button class="btn sm" data-act="open-week" data-v="${k}">Open</button></td></tr>`}).join("");
   return `<div class="bar"><h1>Overview</h1><button class="btn" onclick="location.hash='import'">Import reports</button><button class="btn pri" onclick="location.hash='entry'">New daily entry</button></div>
@@ -442,8 +460,10 @@ function vOverview(){
 
 /* ---------- Daily report ---------- */
 function vDaily(){
-  const r=RECORDS.find(o=>o.date===st.date)||sorted()[0],x=derive(r),d=r.d,sp=r.special;
-  const opts=sorted().map(o=>`<option value="${o.date}" ${o.date===r.date?"selected":""}>${dmy(o.date)} · ${dayName(o.date)}</option>`).join("");
+  const r=RECORDS.find(o=>o.date===st.date);
+  if(!r)return `<div class="bar"><h1>Daily report</h1><select id="selDate" aria-label="Report date">${dateOpts(st.date)}</select>${statusPill("missing")}</div>${noReportCard(st.date)}`;
+  const x=derive(r),d=r.d,sp=r.special;
+  const opts=dateOpts(r.date);
   const drow=(lab,a,b,cls="")=>`<tr class="${cls}"><td colspan="3">${lab}</td><td class="n">${fmt(a)}</td><td class="n">${fmt(b)}</td><td class="n">${fmt(a+b)}</td></tr>`;
   const autoConc=`The operational performance for ${longDate(r.date)} shows ${pct(x.dispatchPct,0)} bus dispatch efficiency (${x.m} out of ${x.plan} planned route dispatches across the Mbagala corridors) and an operational fleet reliability of ${pct(x.fa)} (${r.avail} out of ${S.fleet} buses active). The fleet covered ${fmt(r.km)} kilometres while transporting ${fmt(r.rid)} passengers, at ${fmt(x.lf)} passengers per bus and an average daily coverage of ${fmt(x.kmBus)} km per bus.`;
   return `<div class="bar"><h1>Daily report</h1><select id="selDate" aria-label="Report date">${opts}</select>${statusPill(r.status)}
