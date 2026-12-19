@@ -132,7 +132,7 @@ const CATS={
 const DEFAULT_PLAN=["Dispatch buses on time according to schedules reaching 100% punctuality.","Ensure all drivers wear prescribed uniforms.","Continue practical training, especially on platform parking to avoid tyre scratch.","Daily record of zero accidents."];
 const OFFENCES=["Uniform non-compliance","Late reporting for duty","Over-speeding","Mobile phone use while driving","Alcohol / unfit for duty","Misuse of passenger door buttons","Skipping stations","Traffic rule violation","Rudeness to passengers","Other"];
 const ACTIONS=["Verbal warning","Written warning","Suspension","Referred to HR","Under investigation","Other"];
-const SPECIAL={shunting:[13,2],cng:[6,2],foo:[2,0],women:3,men:18,sick:0,emergency:1,leave:2,absent:0};
+const SPECIAL={shunting:[13,2],women:3,men:18,sick:0,emergency:1,leave:2,absent:0};
 
 /* ---------- Data loaded from the database ---------- */
 function ch(cat,loc){const c=CATS[cat]||["",""];return {category:cat,location:loc,challenge:c[0],action:c[1]}}
@@ -176,7 +176,7 @@ function derive(r){
   const un=i=>d.dayoff[i]+d.sick[i]+d.emergency[i]+d.leave[i]+d.absent[i];
   x.unM=un(0);x.unE=un(1);x.un=x.unM+x.unE;
   x.opM=x.attM+x.unM;x.opE=x.attE+x.unE;x.op=x.opM+x.opE;
-  const sp=r.special;x.spOn=sp.shunting[0]+sp.cng[0]+sp.foo[0];x.spOff=sp.shunting[1]+sp.cng[1]+sp.foo[1];
+  const sp=r.special;x.spOn=sp.shunting[0];x.spOff=sp.shunting[1];
   x.onDuty=x.att+x.spOn;x.offDuty=x.un+x.spOff;x.totalDrivers=x.onDuty+x.offDuty;x.variation=S.pool-x.totalDrivers;
   x.maint=S.fleet-r.avail;x.fa=r.avail/S.fleet*100;
   x.dispatchPct=x.m/x.plan*100;
@@ -426,7 +426,7 @@ function driverCard(days,X,n,dd){
     <div class="tw"><table class="list"><thead><tr><th>Status</th><th class="n">${n>1?"Avg per day":"Drivers"}</th><th class="n">Share</th></tr></thead><tbody>
       ${cats.map(c=>`<tr><td><span class="dot" style="--c:${c[2]}"></span>${c[0]}</td><td class="n">${f1(c[1])}</td><td class="n">${pct(c[1]/tot*100,1)}</td></tr>`).join("")}
       <tr><td><b>Total operation drivers</b></td><td class="n"><b>${f1(tot)}</b></td><td class="n"></td></tr></tbody></table></div>
-    <div class="facts" style="margin-top:10px"><span>Reserve <b>${f1(res)}</b></span><span>Relief <b>${f1(rel)}</b></span><span>Special tasks on duty <b>${f1(spOn)}</b>, off <b>${f1(spOff)}</b></span><span>Driver pool <b>${S.pool}</b></span><span>Required, 2 per bus dispatched <b>${f1(sum(X.map(x=>x.need))/n)}</b></span><span>${sum(X.map(x=>x.gap))<0?"Shortage":"Spare"} <b style="color:${sum(X.map(x=>x.gap))<0?"var(--bad)":"inherit"}">${sgn(+f1(sum(X.map(x=>x.gap))/n).replace(/,/g,""))}</b>${n>1?" per day":""}</span></div>
+    <div class="facts" style="margin-top:10px"><span>Reserve <b>${f1(res)}</b></span><span>Relief <b>${f1(rel)}</b></span><span>Shunters on duty <b>${f1(spOn)}</b>, off <b>${f1(spOff)}</b></span><span>Driver pool <b>${S.pool}</b></span><span>Required, 2 per bus dispatched <b>${f1(sum(X.map(x=>x.need))/n)}</b></span><span>${sum(X.map(x=>x.gap))<0?"Shortage":"Spare"} <b style="color:${sum(X.map(x=>x.gap))<0?"var(--bad)":"inherit"}">${sgn(+f1(sum(X.map(x=>x.gap))/n).replace(/,/g,""))}</b>${n>1?" per day":""}</span></div>
     <p class="note" style="margin-top:8px">${n>1?"Daily averages over "+dd+".":"Morning and evening shifts combined."} Operational counts drivers who attended, including reserve and relief.</p></div>`;
 }
 
@@ -508,8 +508,7 @@ function vDaily(){
         <tr class="sub"><td colspan="3">Women / Men</td><td class="n">${r.women}</td><td class="n">${r.men}</td><td></td></tr></tbody></table></div>
       <h4>Special task drivers' attendance</h4>
       <div class="tw"><table><thead><tr><th>Category</th><th class="n">On duty</th><th class="n">Off duty</th><th class="n">Total</th></tr></thead><tbody>
-        ${[["Shunting",sp.shunting],["CNG",sp.cng],["FOO supporter",sp.foo]].map(([l,v])=>`<tr><td>${l}</td><td class="n">${v[0]}</td><td class="n">${v[1]}</td><td class="n">${v[0]+v[1]}</td></tr>`).join("")}
-        <tr class="tot"><td>Total</td><td class="n">${x.spOn}</td><td class="n">${x.spOff}</td><td class="n">${x.spOn+x.spOff}</td></tr>
+        <tr><td>Shunters</td><td class="n">${x.spOn}</td><td class="n">${x.spOff}</td><td class="n">${x.spOn+x.spOff}</td></tr>
         <tr class="sub"><td>Women ${sp.women} · Men ${sp.men}</td><td colspan="3">Sick ${sp.sick} · Emergency ${sp.emergency} · Annual leave ${sp.leave} · Absent ${sp.absent}</td></tr></tbody></table></div>
       <div class="facts"><span>Total drivers on duties: <b>${x.onDuty}</b></span><span>Total drivers off duties: <b>${x.offDuty}</b></span><span>Total drivers: <b>${x.totalDrivers}</b></span><span>Variation vs pool of ${S.pool}: <b style="color:${x.variation?"var(--bad)":"inherit"}">${x.variation}</b></span></div>
       <h4>IX. Operational challenges</h4>
@@ -679,7 +678,7 @@ function vEntry(){
         <div class="fgrid" style="margin-top:12px">${n("f-women",base.women,"Women drivers")}${n("f-men",base.men,"Men drivers")}</div>
         <h2 style="margin-top:16px">Special task drivers</h2>
         <div class="tw"><table class="mt"><thead><tr><th></th><th class="n">On duty</th><th class="n">Off duty</th></tr></thead><tbody>
-        ${[["shunting","Shunting"],["cng","CNG"],["foo","FOO supporter"]].map(([k,l])=>`<tr><td>${l}</td><td><input id="s-${k}-0" type="number" min="0" value="${base.special[k][0]}" aria-label="${l} on duty"></td><td><input id="s-${k}-1" type="number" min="0" value="${base.special[k][1]}" aria-label="${l} off duty"></td></tr>`).join("")}</tbody></table></div>
+        ${[["shunting","Shunters"]].map(([k,l])=>`<tr><td>${l}</td><td><input id="s-${k}-0" type="number" min="0" value="${base.special[k][0]}" aria-label="${l} on duty"></td><td><input id="s-${k}-1" type="number" min="0" value="${base.special[k][1]}" aria-label="${l} off duty"></td></tr>`).join("")}</tbody></table></div>
         <div class="fgrid" style="margin-top:12px">${n("s-women",base.special.women,"Women")}${n("s-men",base.special.men,"Men")}${n("s-sick",base.special.sick,"Sick")}${n("s-emergency",base.special.emergency,"Emergency")}${n("s-leave",base.special.leave,"Annual leave")}${n("s-absent",base.special.absent,"Absent")}</div></div>
       <div class="card"><h2>Drivers' offences</h2><div class="tw"><table class="mt"><thead><tr><th>Offence category</th><th>Driver</th><th>Bus no.</th><th>Location / time</th><th>Action taken</th><th></th></tr></thead><tbody id="offRows"></tbody></table></div>
         <button type="button" class="btn sm" id="addOff" style="margin-top:10px">Add offence</button></div>
@@ -756,7 +755,7 @@ function read(){
   const r={date:$("#f-date").value,status:"submitted",dispatcher:ME.full_name||ME.email,rid:v("f-rid"),km:v("f-km"),avail:v("f-avail"),used:v("f-used"),cng:v("f-cng")||null,late:v("f-late"),early:v("f-early"),
     routes:ROUTES.map((rt,i)=>({code:rt.code,name:rt.name,plan:v("r"+i+"-p"),m:v("r"+i+"-m"),e:v("r"+i+"-e")})),
     d:{reserve:pr("reserve"),relief:pr("relief"),dayoff:pr("dayoff"),sick:pr("sick"),emergency:pr("emergency"),leave:pr("leave"),absent:pr("absent")},
-    women:v("f-women"),men:v("f-men"),special:{shunting:[v("s-shunting-0"),v("s-shunting-1")],cng:[v("s-cng-0"),v("s-cng-1")],foo:[v("s-foo-0"),v("s-foo-1")],women:v("s-women"),men:v("s-men"),sick:v("s-sick"),emergency:v("s-emergency"),leave:v("s-leave"),absent:v("s-absent")},
+    women:v("f-women"),men:v("f-men"),special:{shunting:[v("s-shunting-0"),v("s-shunting-1")],women:v("s-women"),men:v("s-men"),sick:v("s-sick"),emergency:v("s-emergency"),leave:v("s-leave"),absent:v("s-absent")},
     plan:$("#f-plan").value.split("\n").map(s=>s.trim()).filter(Boolean),src:JSON.parse(JSON.stringify(UPSRC))};
   r.offences=[...document.querySelectorAll("#offRows tr")].map(tr=>{const q=tr.querySelectorAll("td>input:not(.offdesc):not(.actdesc)"),cat=tr.querySelector(".offcat").value,desc=tr.querySelector(".offdesc").value.trim(),act=tr.querySelector(".actcat").value,adesc=tr.querySelector(".actdesc").value.trim();return {category:cat==="Other"?"Other: "+(desc||"(no description)"):cat,action:act==="Other"?"Other: "+(adesc||"(no description)"):act,missingDesc:(cat==="Other"&&!desc)||(act==="Other"&&!adesc),driver:q[0].value,bus:q[1].value,location:q[2].value}}).filter(o=>o.driver);
   r.incidents=[...document.querySelectorAll("#incRows tr")].map(tr=>{const q=tr.querySelectorAll("input,select");return {category:q[0].value,severity:q[1].value,bus:q[2].value,driver:q[3].value,location:q[4].value,detail:q[5].value}}).filter(i=>i.category);
@@ -800,7 +799,7 @@ function todayStr(){const d=new Date();return d.getFullYear()+"-"+String(d.getMo
 function entryBase(){
   const last=sorted().slice(-1)[0];
   const blank={routes:ROUTES.map(r=>({code:r.code,name:r.name,plan:"",m:"",e:""})),d:{reserve:["",""],relief:["",""],dayoff:["",""],sick:["",""],emergency:["",""],leave:["",""],absent:["",""]},
-    rid:"",km:"",avail:"",used:"",women:"",men:"",plan:DEFAULT_PLAN.slice(),special:{shunting:["",""],cng:["",""],foo:["",""],women:"",men:"",sick:"",emergency:"",leave:"",absent:""}};
+    rid:"",km:"",avail:"",used:"",women:"",men:"",plan:DEFAULT_PLAN.slice(),special:{shunting:["",""],women:"",men:"",sick:"",emergency:"",leave:"",absent:""}};
   if(!last)return blank;
   blank.fromDate=last.date;blank.plan=last.plan.slice();
   blank.routes=ROUTES.map(r=>{const p=last.routes.find(x=>x.code===r.code);return {code:r.code,name:r.name,plan:p?p.plan:"",m:"",e:""}});
