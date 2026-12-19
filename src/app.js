@@ -117,7 +117,8 @@ function hourTable(r){const h=r.src&&r.src.rid&&r.src.rid.hours;if(!h)return "";
 function srcNote(r,k){const s=r.src&&r.src[k];if(!s)return "";return `<p class="srcnote">${UPLABEL[k]} calculated from ${esc(s.file)} (${s.rows} rows${s.groupCol?`, ${s.count} ${esc(s.groupCol.toLowerCase())}s`:""}). ${s.top.length?"Highest: "+s.top.slice(0,3).map(([g,v])=>esc(g)+" "+fmt(v)).join(", ")+".":""}</p>`}
 
 const S={company:"MOFAT Company Limited",dept:"Operations",fleet:85,pool:192,head:"",headTitle:"Head of Dispatch Team",lfBasis:"dispatched",peak:"06:00-10:00, 16:00-20:00"};
-let ROUTES=[{code:"202",name:"Mbagala – Gerezani"},{code:"201",name:"Mbagala – Kivukoni"},{code:"204",name:"Mbagala – Ilala Boma"}];
+let ROUTES=[{code:"202",name:"Mbagala – Gerezani"},{code:"201",name:"Mbagala – Kivukoni"},{code:"204",name:"Mbagala – Ilala Boma"},
+  {code:"301",name:"Gongolamboto"},{code:"302",name:"Gongolamboto"},{code:"303",name:"Gongolamboto"},{code:"304",name:"Gongolamboto"}];
 const CATS={
  "Tools & Equipment":["Missing safety boots and live GPS tracking software.","Procure safety gear and implement a real-time GPS tracking system."],
  "System Outages":["Power and network failures disrupted scanning and ticket printing.","Partner with IT and telecom providers to stabilize power and network uptime."],
@@ -650,6 +651,7 @@ function vMonthly(){
 function vEntry(){
   const ed=st.edit&&RECORDS.find(r=>r.date===st.edit);if(!ed)st.edit=null;
   const base=ed?JSON.parse(JSON.stringify(ed)):entryBase();
+  if(ed)base.routes=ROUTES.map(r=>base.routes.find(x=>x.code===r.code)||{code:r.code,name:r.name,plan:"",m:"",e:""});
   const nd=ed?ed.date:todayStr(),src=ed&&ed.src||{};
   const n=(id,v,lab)=>`<label for="${id}">${lab}<input id="${id}" type="number" min="0" value="${v}"></label>`;
   const pair=(k,lab)=>`<tr><td>${lab}</td><td><input id="d-${k}-0" type="number" min="0" value="${base.d[k][0]}" aria-label="${lab} morning"></td><td><input id="d-${k}-1" type="number" min="0" value="${base.d[k][1]}" aria-label="${lab} evening"></td></tr>`;
@@ -810,7 +812,7 @@ async function boot(){
   try{
     ME=await api.me();
     {const all=await api.loadAll();RECORDS=all.records;Object.assign(NOTES,all.notes);Object.assign(WEEK_STATUS,all.weekStatus);Object.assign(MONTH_STATUS,all.monthStatus);
-      if(all.licence)LIC=all.licence;if(all.settings){const {routes,...rest}=all.settings;Object.assign(S,rest);if(routes&&routes.length)ROUTES=routes}}
+      if(all.licence)LIC=all.licence;if(all.settings){const {routes,...rest}=all.settings;Object.assign(S,rest);if(routes&&routes.length)ROUTES=routes.concat(ROUTES.filter(d=>!routes.some(x=>x.code===d.code)))}}
   }catch(err){$("#view").innerHTML=`<div class="card"><h2>Could not open the saved reports</h2><p>${esc(err.message)}</p></div>`;return}
   $("#coName").textContent=S.company;
   $("#brandLogo").src=LOGO;$("#navMark").src=MARK;$("#favicon").href=MARK;
